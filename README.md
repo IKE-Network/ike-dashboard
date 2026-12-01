@@ -98,11 +98,34 @@ From then on it updates itself (see [Self-update](#self-update)). The links neve
   over. Older change sets are loaded by Komet at open, never rewritten: the dashboard no longer offers a
   change-set upgrade.
 
+  A knowledge base on Nexus is found by its descriptor, under whatever groupId it deploys
+  (`IKE-Network/ike-issues#1412`). The
+  descriptors (`properties:kb-descriptor`) are searched for with no group named, in the repository the
+  dashboard reads through (`ike-restricted`, a group, so Nexus searches its members), so what is found can
+  be downloaded. Icons, stores and protobufs are then asked for group by group, only in the groups a
+  descriptor was found in and in `network.ike.data`. A zip is never searched for without a group: the
+  repository also serves many older archives with the same classifiers and no descriptor, and the dashboard
+  lists only knowledge bases that describe themselves.
+
+  A knowledge base that appears on Nexus is announced once. The dashboard keeps which ones it has seen
+  (preferences, `known-knowledge-bases`, by groupId and artifactId). What Nexus lists the first time it
+  looks was there before, so none of it is new. One that appears later has a card on the Notices screen,
+  *New on Nexus*, with Download, until it is downloaded or dismissed, however long ago it was deployed.
+  Dismiss names the knowledge base and no deploy, so it holds when the knowledge base is deployed again.
+  The others not downloaded are counted in one card, or in their collection's card.
+
+  The Nexus window is where this is managed. *Status* says *In ~/Solor* of a knowledge base that is here
+  and *Dismissed* of one dismissed from Notices. *Dismiss* stops Notices from mentioning the chosen one, and
+  *Undo Dismiss* takes that back. It is offered for a knowledge base that is not here and has a database
+  Komet opens, since Notices mentions no other. A dismissed knowledge base is still listed and can still
+  be downloaded.
+
   The knowledge bases of the collections it tracks stay at hand whether downloaded or not: the Nexus
-  window lists them first, and the Notices screen keeps them however long ago they were deployed. A
-  knowledge base is in a collection when its descriptor names one (`collection=`, from
-  `ike.kbAssemble.collection`); the `collections` preference (comma-separated, under
-  `network/ike/dashboard`) is `SOLOR` unless set, every knowledge base the `solor-kb-ws` pipeline publishes.
+  window lists them first, and the Notices screen names the ones not downloaded in a card for each
+  collection. A knowledge base is in a collection when its descriptor names one (`collection=`, from
+  `ike.kbAssemble.collection`). *Collections*, in the Nexus window, checks the ones to track; they are kept
+  in the `collections` preference (comma-separated, under `network/ike/dashboard`), which is `SOLOR` unless
+  set, every knowledge base the `solor-kb-ws` pipeline publishes.
 
   The Nexus window is a tree: each knowledge base holds its Databases (the stores Komet opens), its
   Protobufs (`reasoned-pb`, `unreasoned-pb`, which Komet loads into a store), what it was Built from, and what

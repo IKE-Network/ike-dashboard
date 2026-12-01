@@ -27,7 +27,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.Locale;
+import java.util.stream.Collectors;
 
 /**
  * The dashboard without its window, for scripts, machines without a display, and checking what the
@@ -325,9 +327,14 @@ public final class DashboardCommand {
                 out.println("Could not look for a newer dashboard: " + e.getMessage());
             }
         }
+        // What is new is read, not recorded: a report changes nothing the window would show.
+        Set<String> here = families.stream().map(family -> family.name().toLowerCase(Locale.ROOT)).collect(Collectors.toSet());
+        Set<String> newOnNexus = catalog.map(found -> KnownKnowledgeBases.current().fresh(
+                found.offers().stream().filter(NexusCatalog.Offer::store).map(NexusCatalog.Offer::coordinate).distinct().toList(),
+                knowledgeBase -> here.contains(knowledgeBase.artifactId().toLowerCase(Locale.ROOT)))).orElse(Set.of());
         List<Notice> notices = Notices.compute(new Notices.Inputs(families, KnowledgeBaseFamily.unmanaged(knowledgeBases), statuses,
                 Optional.of(new Notice.Freshness(now, true)), komets, release, catalog, sync,
-                settings.collections(), dashboard, now),
+                settings.collections(), newOnNexus, dashboard, now),
                 NoticeDismissals.current()::dismissed);
         out.printf("%d notices%s%n", notices.size(), git.isPresent() ? "" : " (no git found: repository sync not checked)");
         for (Notice notice : notices) {

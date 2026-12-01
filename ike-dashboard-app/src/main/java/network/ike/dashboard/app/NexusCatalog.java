@@ -27,12 +27,16 @@ import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -43,10 +47,18 @@ import java.util.stream.Collectors;
  * descriptor ({@code properties:kb-descriptor}) at a supported level and their icon
  * ({@code png:icon}): small files read instead of the stores. Nexus answers search only for a
  * signed-in user, so this needs the repository's credentials.
+ *
+ * <p>A knowledge base is found by its descriptor, under whatever groupId it deploys
+ * (IKE-Network/ike-issues#1412): the descriptors are searched for with no group named, in the
+ * repository the dashboard reads through, so what is found can be downloaded. Icons, stores and
+ * protobufs are then asked for group by group, only in the groups a descriptor was found in and in
+ * {@link #GROUP}. A zip search with no group would list every archive of those classifiers the
+ * repository serves, most of them older ones with no descriptor; the dashboard lists only knowledge
+ * bases that describe themselves.
  */
 public final class NexusCatalog {
 
-    /** The group knowledge bases deploy under. */
+    /** The group knowledge bases deploy under unless a project names another; always searched. */
     public static final String GROUP = "network.ike.data";
 
     /** The classifiers of stores Komet opens, Rocks first. */
@@ -177,7 +189,8 @@ public final class NexusCatalog {
     }
 
     /**
-     * Lists the knowledge bases Nexus offers, the newest deploy of each.
+     * Lists the stores and protobufs Nexus offers, the newest deploy of each, in every group a
+     * knowledge base describes itself in and in {@link #GROUP}.
      *
      * @param http       the client
      * @param repository the repository and its credentials
@@ -186,28 +199,96 @@ public final class NexusCatalog {
      * @throws InterruptedException if interrupted
      */
     public static List<Offer> list(HttpClient http, RepositoryAccess repository) throws IOException, InterruptedException {
+        return list(http, repository, groups(search(http, repository, Optional.empty(), DESCRIPTOR_CLASSIFIER, "properties")));
+    }
+
+    /**
+     * Lists the stores and protobufs Nexus offers in some groups, the newest deploy of each.
+     *
+     * @param http       the client
+     * @param repository the repository and its credentials
+     * @param groups     the groupIds to ask about
+     * @return the offers, by artifact then classifier
+     * @throws IOException          if Nexus cannot be asked or refuses
+     * @throws InterruptedException if interrupted
+     */
+    static List<Offer> list(HttpClient http, RepositoryAccess repository, Collection<String> groups)
+            throws IOException, InterruptedException {
         List<Offer> all = new ArrayList<>();
-        for (String classifier : OFFERED) {
-            Optional<String> token = Optional.empty();
-            do {
-                Map<String, String> query = new LinkedHashMap<>();
-                query.put("group", GROUP);
-                query.put("maven.extension", "zip");
-                query.put("maven.classifier", classifier);
-                token.ifPresent(value -> query.put("continuationToken", value));
-                HttpRequest.Builder request = HttpRequest.newBuilder(searchUri(repository.url(), query)).timeout(TIMEOUT).GET();
-                repository.credentials().ifPresent(credentials -> request.header("Authorization", NewerBuildCheck.basic(credentials)));
-                HttpResponse<String> response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
-                if (response.statusCode() != 200) {
-                    throw new IOException("Nexus search answered " + response.statusCode()
-                            + (repository.credentials().isEmpty() ? " (no credentials for " + repository.serverId() + ")" : ""));
-                }
-                Page page = parse(response.body());
-                all.addAll(page.offers());
-                token = page.continuationToken();
-            } while (token.isPresent());
+        for (String group : groups) {
+            for (String classifier : OFFERED) {
+                Optional<String> token = Optional.empty();
+                do {
+                    Map<String, String> query = query(repository, Optional.of(group), classifier, "zip");
+                    token.ifPresent(value -> query.put("continuationToken", value));
+                    HttpResponse<String> response = http.send(authorized(searchUri(repository.url(), query), repository),
+                            HttpResponse.BodyHandlers.ofString());
+                    if (response.statusCode() != 200) {
+                        throw new IOException("Nexus search answered " + response.statusCode()
+                                + (repository.credentials().isEmpty() ? " (no credentials for " + repository.serverId() + ")" : ""));
+                    }
+                    Page page = parse(response.body());
+                    all.addAll(page.offers());
+                    token = page.continuationToken();
+                } while (token.isPresent());
+            }
         }
         return newest(all);
+    }
+
+    /**
+     * The groups to ask about: {@link #GROUP}, then each group a descriptor was found in, by name.
+     *
+     * @param descriptors the descriptors a search with no group found
+     * @return the groupIds, each once
+     */
+    static List<String> groups(List<Attachment> descriptors) {
+        Set<String> groups = new LinkedHashSet<>();
+        groups.add(GROUP);
+        descriptors.stream().map(file -> file.coordinate().groupId()).sorted().forEach(groups::add);
+        return List.copyOf(groups);
+    }
+
+    /**
+     * The parameters of one search: a classifier and an extension, in the repository the dashboard
+     * reads through when its address names one, and in one group when one is given.
+     *
+     * @param repository the repository
+     * @param group      the groupId, or empty to search every group
+     * @param classifier the classifier, such as {@code kb-descriptor}
+     * @param extension  the extension, such as {@code properties}
+     * @return the parameters, which the caller may add a continuation token to
+     */
+    static Map<String, String> query(RepositoryAccess repository, Optional<String> group, String classifier, String extension) {
+        Map<String, String> query = new LinkedHashMap<>();
+        repositoryName(repository.url()).ifPresent(name -> query.put("repository", name));
+        group.ifPresent(value -> query.put("group", value));
+        query.put("maven.extension", extension);
+        query.put("maven.classifier", classifier);
+        return query;
+    }
+
+    /**
+     * The name Nexus knows a repository by, from its address: the path segment after {@code repository}.
+     * A search limited to it finds only what can be downloaded through that address; when the repository
+     * is a group, Nexus searches its members.
+     *
+     * @param repositoryUrl the repository's base URL, such as {@code https://host/repository/ike-restricted/}
+     * @return the name, or empty when the address is not of that form
+     */
+    static Optional<String> repositoryName(String repositoryUrl) {
+        String path;
+        try {
+            path = URI.create(repositoryUrl).getPath();
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
+        if (path == null) {
+            return Optional.empty();
+        }
+        List<String> segments = Arrays.stream(path.split("/")).filter(segment -> !segment.isEmpty()).toList();
+        int at = segments.lastIndexOf("repository");
+        return at >= 0 && at + 1 < segments.size() ? Optional.of(segments.get(at + 1)) : Optional.empty();
     }
 
     /**
@@ -264,9 +345,15 @@ public final class NexusCatalog {
      * @throws InterruptedException if interrupted
      */
     public static Catalog catalog(HttpClient http, RepositoryAccess repository) throws IOException, InterruptedException {
-        Map<Coordinate, Attachment> icons = newestEach(search(http, repository, ICON_CLASSIFIER, "png"));
+        List<Attachment> descriptors = search(http, repository, Optional.empty(), DESCRIPTOR_CLASSIFIER, "properties");
+        List<String> groups = groups(descriptors);
+        List<Attachment> pictures = new ArrayList<>();
+        for (String group : groups) {
+            pictures.addAll(search(http, repository, Optional.of(group), ICON_CLASSIFIER, "png"));
+        }
+        Map<Coordinate, Attachment> icons = newestEach(pictures);
         Map<Coordinate, Described> described = new LinkedHashMap<>();
-        for (Attachment file : newestEach(search(http, repository, DESCRIPTOR_CLASSIFIER, "properties")).values()) {
+        for (Attachment file : newestEach(descriptors).values()) {
             Attachment icon = icons.get(file.coordinate());
             if (icon == null) {
                 continue;
@@ -278,7 +365,7 @@ public final class NexusCatalog {
             }
             describedBy(properties.get()).ifPresent(descriptor -> described.put(file.coordinate(), new Described(descriptor, png.get())));
         }
-        return Catalog.of(list(http, repository), described);
+        return Catalog.of(list(http, repository, groups), described);
     }
 
     /**
@@ -298,20 +385,18 @@ public final class NexusCatalog {
         return KnowledgeBaseScanner.knowledgeBaseDescriptor(entries).descriptor();
     }
 
-    private static List<Attachment> search(HttpClient http, RepositoryAccess repository, String classifier, String extension)
-            throws IOException, InterruptedException {
+    private static List<Attachment> search(HttpClient http, RepositoryAccess repository, Optional<String> group,
+                                           String classifier, String extension) throws IOException, InterruptedException {
         List<Attachment> all = new ArrayList<>();
         Optional<String> token = Optional.empty();
         do {
-            Map<String, String> query = new LinkedHashMap<>();
-            query.put("group", GROUP);
-            query.put("maven.extension", extension);
-            query.put("maven.classifier", classifier);
+            Map<String, String> query = query(repository, group, classifier, extension);
             token.ifPresent(value -> query.put("continuationToken", value));
             HttpResponse<String> response = http.send(authorized(searchUri(repository.url(), query), repository),
                     HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() != 200) {
-                throw new IOException("Nexus search answered " + response.statusCode());
+                throw new IOException("Nexus search answered " + response.statusCode()
+                        + (repository.credentials().isEmpty() ? " (no credentials for " + repository.serverId() + ")" : ""));
             }
             all.addAll(parseAttachments(response.body(), classifier, extension));
             token = Optional.ofNullable(continuation(response.body()));

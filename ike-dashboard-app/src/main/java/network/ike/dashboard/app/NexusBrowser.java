@@ -19,8 +19,11 @@ import javafx.beans.property.ReadOnlyObjectWrapper;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
+import javafx.scene.control.CheckMenuItem;
 import javafx.scene.control.Label;
+import javafx.scene.control.MenuButton;
 import javafx.scene.control.TextField;
+import javafx.scene.control.Tooltip;
 import javafx.scene.control.TreeItem;
 import javafx.scene.control.TreeTableCell;
 import javafx.scene.control.TreeTableColumn;
@@ -43,7 +46,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.Function;
 
 /**
@@ -53,7 +59,11 @@ import java.util.function.Function;
  * dashboard's secondary place: what is not yet in {@code ~/Solor} is found here and brought down, and
  * from then on the main window looks after it. The knowledge bases of the collections the dashboard
  * tracks are listed first, whether or not they are here, so a pipeline's knowledge bases are always at
- * hand.
+ * hand; Collections chooses which those are.
+ *
+ * <p>It is also where what Notices says about a knowledge base on Nexus is managed. Status says whether
+ * a knowledge base is in {@code ~/Solor} or was dismissed from Notices. Dismiss stops Notices from
+ * mentioning one that is not here, and Undo Dismiss takes that back (IKE-Network/ike-issues#1412).
  */
 public final class NexusBrowser extends BorderPane {
 
@@ -61,10 +71,24 @@ public final class NexusBrowser extends BorderPane {
             .withZone(ZoneId.systemDefault());
     private static final String MUTED = "-fx-text-fill: #6b6b6b;";
 
+    /** What Status says of a knowledge base with a copy in {@code ~/Solor}. */
+    static final String IN_SOLOR = "In ~/Solor";
+
+    /** What Status says of a knowledge base Notices no longer mentions. */
+    static final String DISMISSED = "Dismissed";
+
+    /** The button that stops Notices from mentioning the chosen knowledge base. */
+    static final String DISMISS = "Dismiss";
+
+    /** The same button when the chosen knowledge base was dismissed. */
+    static final String UNDO_DISMISS = "Undo Dismiss";
+
     private final TreeItem<KnowledgeBaseTree.Node> root = new TreeItem<>();
     private final TreeTableView<KnowledgeBaseTree.Node> table = new TreeTableView<>(root);
     private final TextField search = new TextField();
     private final Button download = new Button("Download");
+    private final Button dismiss = new Button(DISMISS);
+    private final MenuButton collectionsMenu = new MenuButton("Collections");
     private final Label message = new Label();
     private Set<String> here = Set.of();
     private Set<String> collections = Set.of();
@@ -73,13 +97,23 @@ public final class NexusBrowser extends BorderPane {
     private Map<Coordinate, NexusCatalog.Described> described = Map.of();
     private HeapSizing.Rule heapRule = HeapSizing.Rule.DEFAULTS;
     private BiConsumer<Coordinate, String> onDownload = (coordinate, classifier) -> { };
+    private Predicate<Coordinate> dismissed = knowledgeBase -> false;
+    private Consumer<Coordinate> onDismiss = knowledgeBase -> { };
+    private Consumer<Coordinate> onUndoDismiss = knowledgeBase -> { };
+    private Consumer<Set<String>> onCollections = chosen -> { };
 
     /** Builds the browser, empty until a catalog is set. */
     public NexusBrowser() {
         search.setPromptText("Search Nexus");
         HBox.setHgrow(search, Priority.ALWAYS);
         search.textProperty().addListener((observable, was, now) -> show());
-        HBox top = new HBox(8, search);
+        collectionsMenu.setTooltip(new Tooltip("Knowledge bases in a checked collection are listed first here."
+                + " Notices tells you which of them you have not downloaded."));
+        collectionsMenu.setMinWidth(Region.USE_PREF_SIZE);
+        collectionsMenu.managedProperty().bind(collectionsMenu.visibleProperty());
+        collectionsMenu.setVisible(false);
+        HBox top = new HBox(8, search, collectionsMenu);
+        top.setAlignment(Pos.CENTER_LEFT);
         top.setPadding(new Insets(8));
 
         TreeTableColumn<KnowledgeBaseTree.Node, String> name = column("Knowledge base", 260, KnowledgeBaseTree.Node::label);
@@ -103,8 +137,7 @@ public final class NexusBrowser extends BorderPane {
                 column("Size", 70, node -> node.offer().map(offer -> DashboardCommand.size(offer.sizeBytes())).orElse("")),
                 column("Heap", 60, node -> node.offer().flatMap(this::heap).map(HeapSizing::gb).orElse("")),
                 column("Deployed", 120, node -> node.offer().map(offer -> WHEN.format(offer.updated())).orElse("")),
-                column("In ~/Solor", 70, node -> node.kind() == KnowledgeBaseTree.Kind.KNOWLEDGE_BASE
-                        && node.knowledgeBase().filter(this::isHere).isPresent() ? "yes" : "")));
+                column("Status", 110, this::status)));
         table.setShowRoot(false);
         table.setColumnResizePolicy(TreeTableView.CONSTRAINED_RESIZE_POLICY_ALL_COLUMNS);
         table.setPlaceholder(new Label("Asking Nexus …"));
@@ -127,12 +160,17 @@ public final class NexusBrowser extends BorderPane {
                 item -> item.getValue() == null || item.getValue().offer().isEmpty()).orElse(true));
         download.setDefaultButton(true);
         download.setOnAction(event -> downloadSelected());
+        download.setMinWidth(Region.USE_PREF_SIZE);
+        dismiss.setMinWidth(Region.USE_PREF_SIZE);
+        dismiss.setOnAction(event -> dismissSelected());
+        table.getSelectionModel().selectedItemProperty().addListener((observable, was, now) -> showDismiss());
+        showDismiss();
 
         message.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(message, Priority.ALWAYS);
         Region gap = new Region();
         HBox.setHgrow(gap, Priority.ALWAYS);
-        HBox bottom = new HBox(8, message, gap, download);
+        HBox bottom = new HBox(8, message, gap, dismiss, download);
         bottom.setAlignment(Pos.CENTER_LEFT);
         bottom.setPadding(new Insets(8));
 
@@ -165,6 +203,162 @@ public final class NexusBrowser extends BorderPane {
     public void setCollections(Set<String> collections) {
         this.collections = Set.copyOf(collections);
         show();
+    }
+
+    /**
+     * What choosing collections does, given every collection now checked.
+     *
+     * @param action the action
+     */
+    public void setOnCollections(Consumer<Set<String>> action) {
+        onCollections = action;
+    }
+
+    /**
+     * The collections Collections offers: each one tracked, and each one a knowledge base on Nexus
+     * names, once, without regard to case. A tracked one is spelled as the person has it.
+     *
+     * @return the names, in order
+     */
+    public List<String> collectionsOffered() {
+        Set<String> names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        names.addAll(collections);
+        described.values().stream().flatMap(entry -> entry.descriptor().collection().stream()).sorted().forEach(names::add);
+        return List.copyOf(names);
+    }
+
+    /**
+     * Checks or unchecks a collection, as its entry under Collections does.
+     *
+     * @param collection the collection
+     * @param tracked    whether its knowledge bases are listed first and kept in Notices
+     */
+    public void chooseCollection(String collection, boolean tracked) {
+        Set<String> chosen = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        chosen.addAll(collections);
+        if (tracked) {
+            chosen.add(collection);
+        } else {
+            chosen.remove(collection);
+        }
+        onCollections.accept(new java.util.LinkedHashSet<>(chosen));
+    }
+
+    /** One checked entry for each collection; the menu is left out while Nexus names none. */
+    private void showCollections() {
+        List<String> offered = collectionsOffered();
+        Set<String> checked = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        checked.addAll(collections);
+        boolean same = collectionsMenu.getItems().size() == offered.size();
+        for (int index = 0; same && index < offered.size(); index++) {
+            same = collectionsMenu.getItems().get(index) instanceof CheckMenuItem item
+                    && item.getText().equals(offered.get(index)) && item.isSelected() == checked.contains(offered.get(index));
+        }
+        if (same) {
+            return;
+        }
+        List<CheckMenuItem> items = new ArrayList<>();
+        for (String name : offered) {
+            CheckMenuItem item = new CheckMenuItem(name);
+            item.setSelected(checked.contains(name));
+            item.setOnAction(event -> chooseCollection(name, item.isSelected()));
+            items.add(item);
+        }
+        collectionsMenu.getItems().setAll(items);
+        collectionsMenu.setVisible(!items.isEmpty());
+    }
+
+    /**
+     * Which knowledge bases the person dismissed from Notices.
+     *
+     * @param dismissed whether a knowledge base was dismissed
+     */
+    public void setDismissed(Predicate<Coordinate> dismissed) {
+        this.dismissed = dismissed;
+        refreshStatus();
+    }
+
+    /**
+     * What Dismiss does, given the knowledge base; its status is read again after.
+     *
+     * @param action the action
+     */
+    public void setOnDismiss(Consumer<Coordinate> action) {
+        onDismiss = action;
+    }
+
+    /**
+     * What Undo Dismiss does, given the knowledge base; its status is read again after.
+     *
+     * @param action the action
+     */
+    public void setOnUndoDismiss(Consumer<Coordinate> action) {
+        onUndoDismiss = action;
+    }
+
+    /** Reads every knowledge base's status again, after one was dismissed or brought back elsewhere. */
+    public void refreshStatus() {
+        table.refresh();
+        showDismiss();
+    }
+
+    /**
+     * What Status says of a knowledge base: that a copy is in {@code ~/Solor}, or that it was dismissed
+     * from Notices. One that is neither says nothing. The words are short, for a narrow column.
+     *
+     * @param node a node of the tree
+     * @return the status, empty for anything but a knowledge base at the top
+     */
+    public String status(KnowledgeBaseTree.Node node) {
+        if (node.kind() != KnowledgeBaseTree.Kind.KNOWLEDGE_BASE || node.knowledgeBase().isEmpty()) {
+            return "";
+        }
+        Coordinate knowledgeBase = node.knowledgeBase().get();
+        return isHere(knowledgeBase) ? IN_SOLOR : dismissed.test(knowledgeBase) ? DISMISSED : "";
+    }
+
+    /**
+     * The knowledge base chosen, when Notices could mention it: the row chosen is one at the top that is
+     * not in {@code ~/Solor} and has a store Komet opens. One already dismissed can always be brought back.
+     */
+    private Optional<Coordinate> dismissable() {
+        TreeItem<KnowledgeBaseTree.Node> item = table.getSelectionModel().getSelectedItem();
+        return Optional.ofNullable(item).map(TreeItem::getValue)
+                .filter(node -> node.kind() == KnowledgeBaseTree.Kind.KNOWLEDGE_BASE)
+                .filter(node -> !node.under(KnowledgeBaseTree.DATABASES).isEmpty()
+                        || node.knowledgeBase().filter(dismissed).isPresent())
+                .flatMap(KnowledgeBaseTree.Node::knowledgeBase)
+                .filter(knowledgeBase -> !isHere(knowledgeBase));
+    }
+
+    private void showDismiss() {
+        Optional<Coordinate> chosen = dismissable();
+        boolean undo = chosen.filter(dismissed).isPresent();
+        dismiss.setText(undo ? UNDO_DISMISS : DISMISS);
+        dismiss.setTooltip(new Tooltip(undo ? "Let Notices mention this knowledge base again."
+                : "Stop Notices from mentioning this knowledge base. It stays in this list, and you can still download it."));
+        dismiss.setDisable(chosen.isEmpty());
+    }
+
+    /** Dismisses the chosen knowledge base from Notices, or takes that back, as the button says. */
+    void dismissSelected() {
+        dismissable().ifPresent(knowledgeBase -> {
+            if (dismissed.test(knowledgeBase)) {
+                onUndoDismiss.accept(knowledgeBase);
+            } else {
+                onDismiss.accept(knowledgeBase);
+            }
+            refreshStatus();
+        });
+    }
+
+    /**
+     * What the Dismiss button says and whether it can be used, for the row chosen.
+     *
+     * @return its text, or empty while it is disabled
+     */
+    public Optional<String> dismissOffered() {
+        return dismiss.isDisable() ? Optional.empty() : Optional.of(dismiss.getText());
     }
 
     /**
@@ -262,6 +456,8 @@ public final class NexusBrowser extends BorderPane {
         message.setText(knowledgeBases.size() + " knowledge bases on Nexus"
                 + (kept == 0 ? "" : ", " + kept + " in " + String.join(", ", collections.stream().sorted().toList())
                         + " listed first"));
+        showCollections();
+        showDismiss();
     }
 
     /** A node and everything beneath it; the headings open, so opening a knowledge base shows it all. */

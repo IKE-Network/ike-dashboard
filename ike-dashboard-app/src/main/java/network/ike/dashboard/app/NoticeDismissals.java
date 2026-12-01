@@ -21,7 +21,9 @@ import java.util.prefs.Preferences;
 /**
  * The notices the person dismissed, by {@link Notice#id()}, beside the dashboard's other settings in
  * {@code java.util.prefs}. They never leave the machine. A notice's id names the fact it reports, so
- * a dismissed "newer build" comes back when a newer build still is deployed.
+ * a dismissed "newer build" comes back when a newer build still is deployed. The notice of a knowledge
+ * base that is new on Nexus names the knowledge base and no deploy ({@link Notices#discoveryId}), so its
+ * dismissal holds however often it is deployed again, until the person takes it back.
  */
 public final class NoticeDismissals {
 
@@ -52,6 +54,15 @@ public final class NoticeDismissals {
      */
     public void dismiss(String id) {
         preferences.put(key(id), Instant.now().toString());
+    }
+
+    /**
+     * Takes a dismissal back, so the notice is shown again while its fact holds.
+     *
+     * @param id the notice's id
+     */
+    public void restore(String id) {
+        preferences.remove(key(id));
     }
 
     /**

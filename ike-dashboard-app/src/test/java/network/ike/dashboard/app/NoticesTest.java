@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -49,9 +50,11 @@ class NoticesTest {
                 Optional.of(release("26.1025.900")), Optional.of(catalog(offer("solor-nuva-kb", NOW.minus(Duration.ofDays(1))))),
                 Map.of(store, List.of(unpushed))), id -> false);
 
-        assertThat(notices).extracting(Notice::urgency).containsExactly(
-                Notice.Urgency.AT_RISK, Notice.Urgency.ACTION, Notice.Urgency.ACTION, Notice.Urgency.ACTION);
+        assertThat(notices).extracting(Notice::urgency)
+                .as("commits not pushed, a newer version, a newer Komet, then a knowledge base seen before and not downloaded")
+                .containsExactly(Notice.Urgency.AT_RISK, Notice.Urgency.ACTION, Notice.Urgency.ACTION, Notice.Urgency.NEWS);
         assertThat(notices.getFirst().title()).isEqualTo("2 commits not pushed from Pizza, change sets");
+        assertThat(notices.getLast().title()).isEqualTo("1 more knowledge base on Nexus");
     }
 
     @Test
@@ -103,7 +106,8 @@ class NoticesTest {
         KnowledgeBaseFamily pizza = family(store("pizza-kb", StoreKind.ROCKS, Map.of()));
         Notice.Freshness asked = new Notice.Freshness(NOW.minus(Duration.ofHours(3)), false);
         List<Notice> notices = Notices.compute(new Notices.Inputs(List.of(pizza), List.of(), Map.of("pizza-kb", newer()),
-                Optional.of(asked), List.of(KOMET_1024), Optional.empty(), Optional.empty(), Map.of(), Set.of(), Optional.empty(), NOW),
+                Optional.of(asked), List.of(KOMET_1024), Optional.empty(), Optional.empty(), Map.of(), Set.of(), Set.of(),
+                Optional.empty(), NOW),
                 id -> false);
 
         assertThat(notices).singleElement().satisfies(notice -> {
@@ -125,7 +129,7 @@ class NoticesTest {
     }
 
     @Test
-    void aKnowledgeBaseNotHereIsNewsOnlyWhileRecentlyDeployedAndTheRestAreCounted() {
+    void aKnowledgeBaseNewToTheDashboardHasItsOwnCardHoweverLongAgoItWasDeployed() {
         KnowledgeBaseFamily pizza = family(store("pizza-kb", StoreKind.ROCKS, Map.of()));
         NexusCatalog.Catalog catalog = catalog(
                 offer("pizza-kb", NOW.minus(Duration.ofDays(1))),
@@ -133,13 +137,55 @@ class NoticesTest {
                 offer("rxnorm-kb", NOW.minus(Duration.ofDays(40))),
                 offer("gudid-kb", NOW.minus(Duration.ofDays(90))));
         List<Notice> notices = Notices.compute(inputs(List.of(pizza), Map.of(), List.of(KOMET_1024),
-                Optional.empty(), Optional.of(catalog), Map.of()), id -> false);
+                Optional.empty(), Optional.of(catalog), Map.of(), Set.of("rxnorm-kb", "pizza-kb")), id -> false);
 
         assertThat(notices).extracting(Notice::title)
-                .containsExactly("New on Nexus: solor-nuva-kb", "2 more knowledge bases on Nexus");
+                .as("deployed 40 days ago and new; deployed 2 days ago and seen before, so counted; a copy here is no news")
+                .containsExactly("New on Nexus: rxnorm-kb", "2 more knowledge bases on Nexus");
         assertThat(notices.getFirst().action()).contains(new NoticeAction.Download(
-                new Coordinate("network.ike.data", "solor-nuva-kb", "1-SNAPSHOT"), "rkb"));
+                new Coordinate("network.ike.data", "rxnorm-kb", "1-SNAPSHOT"), "rkb"));
+        assertThat(notices.getFirst().id()).as("it names the knowledge base and no deploy")
+                .isEqualTo("nexus-new:network.ike.data:rxnorm-kb")
+                .isEqualTo(Notices.discoveryId(new Coordinate("network.ike.data", "rxnorm-kb", "9-SNAPSHOT")));
         assertThat(notices.getLast().action()).contains(new NoticeAction.Browse());
+        assertThat(notices.getLast().detail()).isEqualTo("Knowledge bases on Nexus that are not in your Solor folder.");
+    }
+
+    @Test
+    void aDismissedKnowledgeBaseIsInNoCardAndNoCountHoweverOftenItIsDeployed() {
+        Predicate<String> dismissed = Set.of("nexus-new:network.ike.data:rxnorm-kb", "nexus-new:network.ike.data:gudid-kb")::contains;
+        for (Instant deployed : List.of(NOW.minus(Duration.ofDays(40)), NOW.minus(Duration.ofHours(1)))) {
+            NexusCatalog.Catalog catalog = catalog(
+                    offer("rxnorm-kb", deployed),
+                    offer("gudid-kb", deployed),
+                    offer("loinc-kb", NOW.minus(Duration.ofDays(90))));
+            List<Notice> notices = Notices.compute(inputs(List.of(), Map.of(), List.of(KOMET_1024),
+                    Optional.empty(), Optional.of(catalog), Map.of(), Set.of("rxnorm-kb")), dismissed);
+
+            assertThat(notices).extracting(Notice::title).as("deployed %s: the new one and the counted one stay dismissed", deployed)
+                    .containsExactly("1 more knowledge base on Nexus");
+        }
+    }
+
+    @Test
+    void aKnowledgeBaseOnNexusAtSeveralVersionsHasOneCardForTheVersionDeployedLast() {
+        Coordinate older = new Coordinate("org.example", "rxnorm-kb", "1-SNAPSHOT");
+        Coordinate newer = new Coordinate("org.example", "rxnorm-kb", "2-SNAPSHOT");
+        NexusCatalog.Catalog catalog = catalog(
+                new NexusCatalog.Offer(older, "rkb", 1, NOW.minus(Duration.ofDays(30)), "r"),
+                new NexusCatalog.Offer(older, "reasoned-sa", 1, NOW.minus(Duration.ofDays(1)), "r"),
+                new NexusCatalog.Offer(newer, "rkb", 2, NOW.minus(Duration.ofDays(3)), "r"),
+                new NexusCatalog.Offer(newer, "reasoned-sa", 2, NOW.minus(Duration.ofDays(3)), "r"));
+        List<Notice> notices = Notices.compute(new Notices.Inputs(List.of(), List.of(), Map.of(),
+                Optional.of(new Notice.Freshness(NOW, true)), List.of(KOMET_1024), Optional.empty(), Optional.of(catalog),
+                Map.of(), Set.of(), Set.of("org.example:rxnorm-kb"), Optional.empty(), NOW), id -> false);
+
+        assertThat(notices).singleElement().satisfies(notice -> {
+            assertThat(notice.title()).isEqualTo("New on Nexus: rxnorm-kb");
+            assertThat(notice.action()).as("each version by the store the dashboard prefers, then the one deployed last")
+                    .contains(new NoticeAction.Download(newer, "rkb"));
+            assertThat(notice.id()).as("under whatever group it deploys").isEqualTo("nexus-new:org.example:rxnorm-kb");
+        });
     }
 
     @Test
@@ -152,7 +198,7 @@ class NoticesTest {
                         "ike-snapshots"));
 
         List<Notice> notices = Notices.compute(inputs(List.of(), Map.of(), List.of(KOMET_1024),
-                Optional.empty(), Optional.of(catalog), Map.of()), id -> false);
+                Optional.empty(), Optional.of(catalog), Map.of(), Set.of("solor-kb", "snomedct-kb")), id -> false);
 
         assertThat(notices).extracting(Notice::title).as("the Nexus window lists protobufs under their knowledge base")
                 .containsExactly("New on Nexus: solor-kb");
@@ -175,9 +221,9 @@ class NoticesTest {
                 coordinate("dex-kb"), inCollection("dex-kb", "DeX", null)));
 
         List<Notice> notices = Notices.compute(inputs(List.of(pizza), Map.of(), List.of(KOMET_1024),
-                Optional.empty(), Optional.of(catalog), Map.of()), id -> false);
+                Optional.empty(), Optional.of(catalog), Map.of(), Set.of("solor-nuva-kb")), id -> false);
 
-        assertThat(notices).extracting(Notice::title).as("one recently deployed, the collection, and the rest counted")
+        assertThat(notices).extracting(Notice::title).as("one new to the dashboard, the collection, and the rest counted")
                 .containsExactly("New on Nexus: SOLOR + NUVA", "1 more knowledge base on Nexus",
                         "2 SOLOR knowledge bases not downloaded");
         Notice collection = notices.getLast();
@@ -186,7 +232,8 @@ class NoticesTest {
         assertThat(collection.id()).isEqualTo("collection:SOLOR:RxNorm,SOLOR + GUDID");
 
         assertThat(Notices.compute(new Notices.Inputs(List.of(pizza), List.of(), Map.of(), Optional.empty(),
-                List.of(KOMET_1024), Optional.empty(), Optional.of(catalog), Map.of(), Set.of(), Optional.empty(), NOW), id -> false))
+                List.of(KOMET_1024), Optional.empty(), Optional.of(catalog), Map.of(), Set.of(), fresh(Set.of("solor-nuva-kb")),
+                Optional.empty(), NOW), id -> false))
                 .extracting(Notice::title).as("tracking none, they are counted with the rest")
                 .contains("3 more knowledge bases on Nexus");
     }
@@ -198,11 +245,12 @@ class NoticesTest {
         NexusCatalog.Catalog catalog = catalog(offer("solor-kb", NOW.minus(Duration.ofDays(1))));
         List<Notice> notices = Notices.compute(new Notices.Inputs(List.of(), List.of(oldCopy), Map.of(),
                 Optional.of(new Notice.Freshness(NOW, true)), List.of(KOMET_1024), Optional.empty(),
-                Optional.of(catalog), Map.of(), Set.of(), Optional.empty(), NOW), id -> false);
+                Optional.of(catalog), Map.of(), Set.of(), Set.of(), Optional.empty(), NOW), id -> false);
 
-        assertThat(notices).singleElement().satisfies(notice -> {
+        assertThat(notices).as("whether or not the knowledge base is new to the dashboard").singleElement().satisfies(notice -> {
             assertThat(notice.title()).isEqualTo("A version of solor-kb that the dashboard can manage is on Nexus");
             assertThat(notice.detail()).contains("You have solor-kb, which the dashboard cannot manage");
+            assertThat(notice.id()).as("dismissed once, for the knowledge base").isEqualTo("nexus-new:network.ike.data:solor-kb");
         });
     }
 
@@ -299,7 +347,7 @@ class NoticesTest {
 
     private static Notices.Inputs withDashboard(SelfUpdate.State state) {
         return new Notices.Inputs(List.of(), List.of(), Map.of(), Optional.of(new Notice.Freshness(NOW, true)),
-                List.of(KOMET_1024), Optional.empty(), Optional.empty(), Map.of(), Set.of(), Optional.of(state), NOW);
+                List.of(KOMET_1024), Optional.empty(), Optional.empty(), Map.of(), Set.of(), Set.of(), Optional.of(state), NOW);
     }
 
     private static KometRelease dashboard(String version) {
@@ -312,8 +360,22 @@ class NoticesTest {
                                          List<KometInstallation> komets,
                                          Optional<KometRelease> release, Optional<NexusCatalog.Catalog> catalog,
                                          Map<Path, List<RepositorySync.Status>> sync) {
+        return inputs(families, statuses, komets, release, catalog, sync, Set.of());
+    }
+
+    /** The same, with the knowledge bases that are new to the dashboard, each by its artifactId. */
+    private static Notices.Inputs inputs(List<KnowledgeBaseFamily> families, Map<String, BuildStatus> statuses,
+                                         List<KometInstallation> komets,
+                                         Optional<KometRelease> release, Optional<NexusCatalog.Catalog> catalog,
+                                         Map<Path, List<RepositorySync.Status>> sync, Set<String> newOnNexus) {
         return new Notices.Inputs(families, List.of(), statuses, Optional.of(new Notice.Freshness(NOW, true)), komets,
-                release, catalog, sync, Set.of(DashboardSettings.DEFAULT_COLLECTIONS), Optional.empty(), NOW);
+                release, catalog, sync, Set.of(DashboardSettings.DEFAULT_COLLECTIONS), fresh(newOnNexus), Optional.empty(), NOW);
+    }
+
+    /** The keys of knowledge bases of the group the tests deploy under. */
+    private static Set<String> fresh(Set<String> artifactIds) {
+        return artifactIds.stream().map(artifactId -> KnownKnowledgeBases.key(coordinate(artifactId)))
+                .collect(java.util.stream.Collectors.toSet());
     }
 
     private static BuildStatus newer() {

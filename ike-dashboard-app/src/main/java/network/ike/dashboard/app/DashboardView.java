@@ -76,6 +76,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -226,6 +227,9 @@ public final class DashboardView extends BorderPane {
     private boolean catalogLoaded;
     private Predicate<String> dismissed = id -> false;
     private Consumer<String> onDismiss = id -> { };
+    private Consumer<String> onRestore = id -> { };
+    private Set<String> newOnNexus = Set.of();
+    private BiFunction<Collection<Coordinate>, Predicate<Coordinate>, Set<String>> known = (onNexus, here) -> Set.of();
     private final VBox transfers = new VBox(6);
     private final Map<Transfer, TransferRow> transferRows = new LinkedHashMap<>();
     private final Map<String, Transfer> transferring = new HashMap<>();
@@ -323,6 +327,15 @@ public final class DashboardView extends BorderPane {
 
         fromNexus.setOnAction(event -> openBrowser());
         browser.setOnDownload((coordinate, classifier) -> onDownload.accept(coordinate, classifier));
+        browser.setDismissed(knowledgeBase -> dismissed.test(Notices.discoveryId(knowledgeBase)));
+        browser.setOnDismiss(knowledgeBase -> {
+            onDismiss.accept(Notices.discoveryId(knowledgeBase));
+            refreshNotices();
+        });
+        browser.setOnUndoDismiss(knowledgeBase -> {
+            onRestore.accept(Notices.discoveryId(knowledgeBase));
+            refreshNotices();
+        });
         projects.setOnNew(this::openNewKnowledgeBase);
         HBox masterBottom = new HBox(fromNexus);
         masterBottom.setPadding(new Insets(8));
@@ -419,6 +432,7 @@ public final class DashboardView extends BorderPane {
         // A store may have been replaced by one with another icon at the same path.
         icons.clear();
         statuses.keySet().retainAll(families.stream().map(KnowledgeBaseFamily::name).collect(Collectors.toSet()));
+        recordKnown();
         rebuild();
         browser.setCatalog(catalog, here());
     }
@@ -482,9 +496,36 @@ public final class DashboardView extends BorderPane {
     public void setCatalog(NexusCatalog.Catalog catalog) {
         this.catalog = catalog;
         catalogLoaded = true;
+        recordKnown();
         browser.setCatalog(catalog, here());
         newKnowledgeBaseForm.setCatalog(catalog);
         refreshNotices();
+    }
+
+    /**
+     * What keeps which knowledge bases on Nexus this dashboard has seen: given the knowledge bases Nexus
+     * offers a store of and whether a copy of one is in {@code ~/Solor}, it records them and answers the
+     * {@link KnownKnowledgeBases#key keys} of those that are new. It is asked when Nexus has answered and
+     * when {@code ~/Solor} is read again, so a knowledge base stops being new once it is downloaded.
+     *
+     * @param known the record
+     */
+    public void setKnownKnowledgeBases(BiFunction<Collection<Coordinate>, Predicate<Coordinate>, Set<String>> known) {
+        this.known = known;
+        recordKnown();
+        refreshNotices();
+    }
+
+    /** Nothing is recorded until Nexus has answered: what is not seen yet is not new. */
+    private void recordKnown() {
+        if (!catalogLoaded) {
+            return;
+        }
+        Set<String> here = here();
+        List<Coordinate> stores = catalog.offers().stream().filter(NexusCatalog.Offer::store)
+                .map(NexusCatalog.Offer::coordinate).distinct().toList();
+        newOnNexus = Set.copyOf(known.apply(stores,
+                knowledgeBase -> here.contains(knowledgeBase.artifactId().toLowerCase(Locale.ROOT))));
     }
 
     /**
@@ -1150,9 +1191,19 @@ public final class DashboardView extends BorderPane {
         onDismiss = action;
     }
 
+    /**
+     * What taking a dismissal back does, given the notice's id; the notices are recomputed after. The
+     * Nexus window's Undo Dismiss does it for a knowledge base dismissed from Notices.
+     *
+     * @param action the action
+     */
+    public void setOnRestore(Consumer<String> action) {
+        onRestore = action;
+    }
+
     private void refreshNotices() {
         notices = Notices.compute(new Notices.Inputs(families, List.copyOf(unmanaged), statuses, nexusChecked, komets, kometRelease,
-                catalogLoaded ? Optional.of(catalog) : Optional.empty(), sync, collections, dashboard, Instant.now()),
+                catalogLoaded ? Optional.of(catalog) : Optional.empty(), sync, collections, newOnNexus, dashboard, Instant.now()),
                 dismissed);
         long atRisk = notices.stream().filter(notice -> notice.urgency() == Notice.Urgency.AT_RISK).count();
         noticesTab.setText(notices.isEmpty() ? "Notices" : "Notices  ·  " + notices.size()
@@ -1638,6 +1689,7 @@ public final class DashboardView extends BorderPane {
         dismiss.setOnAction(event -> {
             onDismiss.accept(notice.id());
             refreshNotices();
+            browser.refreshStatus();
         });
         GridPane.setValignment(dismiss, VPos.CENTER);
         GridPane.setMargin(dismiss, new Insets(10, 10, 10, 2));
@@ -2130,7 +2182,7 @@ public final class DashboardView extends BorderPane {
         if (browserWindow == null) {
             browserWindow = new Stage();
             browserWindow.setTitle("Knowledge bases on Nexus");
-            browserWindow.setScene(new Scene(browser, 720, 460));
+            browserWindow.setScene(new Scene(browser, 860, 460));
             if (getScene() != null) {
                 browserWindow.initOwner(getScene().getWindow());
             }

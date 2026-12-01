@@ -43,6 +43,8 @@ public final class DashboardPreferences {
         HEAP_STORES(HEAP, "stores"),
         /** The notices the person dismissed, keyed by notice id. */
         DISMISSED_NOTICES(DASHBOARD, "dismissed-notices"),
+        /** The knowledge bases on Nexus the dashboard has seen, keyed by groupId and artifactId ({@link KnownKnowledgeBases}). */
+        KNOWN_KNOWLEDGE_BASES(DASHBOARD, "known-knowledge-bases"),
         /** When each knowledge base was last opened, keyed by family name. */
         OPENED(DASHBOARD, "opened"),
         /** The Komet each knowledge base is pinned to, keyed by family name. */

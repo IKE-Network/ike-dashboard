@@ -16,7 +16,6 @@
 package network.ike.dashboard.app;
 
 import java.nio.file.Path;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -40,9 +39,6 @@ import java.util.stream.Collectors;
  */
 public final class Notices {
 
-    /** How recently a knowledge base must have been deployed for Nexus to announce it as new. */
-    static final Duration NEW_ON_NEXUS = Duration.ofDays(14);
-
     private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
             .withZone(ZoneId.systemDefault());
 
@@ -61,13 +57,15 @@ public final class Notices {
      * @param catalog      what Nexus offers, once asked
      * @param sync         the sync state of the repositories inside each store, by its folder
      * @param collections  the collections whose knowledge bases are kept at hand, downloaded or not
+     * @param newOnNexus   the knowledge bases on Nexus that are new to this dashboard, each by its
+     *                     {@link KnownKnowledgeBases#key key}: first seen after its first look, with no copy here since
      * @param dashboard    where the dashboard runs and the newest build of it, when it runs as an application
      * @param now          the time the notices are for
      */
     public record Inputs(List<KnowledgeBaseFamily> families, List<KnowledgeBase> unmanaged, Map<String, BuildStatus> statuses,
                          Optional<Notice.Freshness> nexusChecked, List<KometInstallation> komets, Optional<KometRelease> kometRelease,
                          Optional<NexusCatalog.Catalog> catalog, Map<Path, List<RepositorySync.Status>> sync,
-                         Set<String> collections, Optional<SelfUpdate.State> dashboard, Instant now) {
+                         Set<String> collections, Set<String> newOnNexus, Optional<SelfUpdate.State> dashboard, Instant now) {
 
         /**
          * Copies the collections.
@@ -81,6 +79,7 @@ public final class Notices {
          * @param catalog      what Nexus offers
          * @param sync         the repositories' sync states
          * @param collections  the collections tracked
+         * @param newOnNexus   the knowledge bases new to this dashboard
          * @param dashboard    where the dashboard runs and its newest build
          * @param now          the time
          */
@@ -91,6 +90,7 @@ public final class Notices {
             komets = List.copyOf(komets);
             sync = Map.copyOf(sync);
             collections = Set.copyOf(collections);
+            newOnNexus = Set.copyOf(newOnNexus);
         }
     }
 
@@ -113,7 +113,7 @@ public final class Notices {
         }
         newerKomet(notices, inputs);
         dashboard(notices, inputs);
-        newOnNexus(notices, inputs);
+        newOnNexus(notices, inputs, dismissed);
         return notices.stream()
                 .filter(notice -> !dismissed.test(notice.id()))
                 .sorted(Comparator.comparing(Notice::urgency).thenComparing(notice -> notice.title().toLowerCase(Locale.ROOT)))
@@ -241,7 +241,25 @@ public final class Notices {
         });
     }
 
-    private static void newOnNexus(List<Notice> notices, Inputs inputs) {
+    /**
+     * The id of the notice that a knowledge base is new on Nexus. It names the knowledge base and no
+     * version or deploy, so a dismissal holds however often the knowledge base is deployed again.
+     *
+     * @param knowledgeBase the knowledge base, at any version
+     * @return the id
+     */
+    public static String discoveryId(Coordinate knowledgeBase) {
+        return "nexus-new:" + KnownKnowledgeBases.key(knowledgeBase);
+    }
+
+    /**
+     * What Nexus offers that is not here. A knowledge base new to this dashboard has a card of its own
+     * until it is downloaded or dismissed, however long ago it was deployed. So has one the person has a
+     * copy of that the dashboard cannot manage, new or not: the version on Nexus is one it can. The
+     * others are counted: a tracked collection's in that collection's card, the rest in one card. A
+     * dismissed knowledge base is in no card and no count.
+     */
+    private static void newOnNexus(List<Notice> notices, Inputs inputs, Predicate<String> dismissed) {
         if (inputs.catalog().isEmpty()) {
             return;
         }
@@ -259,27 +277,34 @@ public final class Notices {
                 .filter(NexusCatalog.Offer::store)
                 .filter(offer -> !here.contains(offer.coordinate().artifactId().toLowerCase(Locale.ROOT)))
                 .forEach(offer -> preferred.putIfAbsent(offer.coordinate(), offer));
-        Instant since = inputs.now().minus(NEW_ON_NEXUS);
-        int older = 0;
+        // One card or one count for a knowledge base, whatever its versions: the version deployed last.
+        Map<String, NexusCatalog.Offer> newest = new LinkedHashMap<>();
+        preferred.values().forEach(offer -> newest.merge(KnownKnowledgeBases.key(offer.coordinate()), offer,
+                (kept, next) -> next.updated().isAfter(kept.updated()) ? next : kept));
+        int more = 0;
         // A tracked collection's knowledge bases are never folded into the count: they stay at hand.
         Map<String, List<String>> kept = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        for (NexusCatalog.Offer offer : preferred.values()) {
+        for (Map.Entry<String, NexusCatalog.Offer> entry : newest.entrySet()) {
+            NexusCatalog.Offer offer = entry.getValue();
+            if (dismissed.test(discoveryId(offer.coordinate()))) {
+                continue;
+            }
             Optional<KnowledgeBaseDescriptor> descriptor = Optional.ofNullable(catalog.described().get(offer.coordinate()))
                     .map(NexusCatalog.Described::descriptor);
             String name = descriptor.map(KnowledgeBaseDescriptor::displayName).orElse(offer.coordinate().artifactId());
-            if (offer.updated().isBefore(since)) {
+            List<String> copies = unmanagedCopies(inputs.unmanaged(), offer.coordinate());
+            if (!inputs.newOnNexus().contains(entry.getKey()) && copies.isEmpty()) {
                 Optional<String> collection = descriptor.filter(found -> found.inCollection(inputs.collections()))
                         .flatMap(KnowledgeBaseDescriptor::collection);
                 if (collection.isPresent()) {
                     kept.computeIfAbsent(collection.get(), key -> new ArrayList<>()).add(name);
                 } else {
-                    older++;
+                    more++;
                 }
                 continue;
             }
-            List<String> copies = unmanagedCopies(inputs.unmanaged(), offer.coordinate());
             String deployed = "Published " + WHEN.format(offer.updated()) + ", " + DashboardCommand.size(offer.sizeBytes()) + ". ";
-            notices.add(new Notice("nexus-new:" + offer.coordinate() + ":" + offer.updated(), Notice.Urgency.ACTION,
+            notices.add(new Notice(discoveryId(offer.coordinate()), Notice.Urgency.ACTION,
                     copies.isEmpty() ? "New on Nexus: " + name : "A version of " + name + " that the dashboard can manage is on Nexus",
                     deployed + (copies.isEmpty() ? "Not in your Solor folder."
                             : "You have " + String.join(", ", copies) + ", which the dashboard cannot manage. This version"
@@ -295,10 +320,10 @@ public final class Notices {
                             + ". The Nexus window lists them first.",
                     Optional.empty(), Optional.of(new NoticeAction.Browse()), inputs.nexusChecked()));
         });
-        if (older > 0) {
-            notices.add(new Notice("nexus-more:" + older, Notice.Urgency.NEWS,
-                    plural(older, "more knowledge base", "more knowledge bases") + " on Nexus",
-                    "Knowledge bases you have not downloaded, deployed more than " + NEW_ON_NEXUS.toDays() + " days ago.",
+        if (more > 0) {
+            notices.add(new Notice("nexus-more:" + more, Notice.Urgency.NEWS,
+                    plural(more, "more knowledge base", "more knowledge bases") + " on Nexus",
+                    "Knowledge bases on Nexus that are not in your Solor folder.",
                     Optional.empty(), Optional.of(new NoticeAction.Browse()), inputs.nexusChecked()));
         }
     }

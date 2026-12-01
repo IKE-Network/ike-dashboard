@@ -1,12 +1,26 @@
 package network.ike.dashboard.app;
 
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.URLDecoder;
+import java.net.http.HttpClient;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 /**
  * The dashboard reads Nexus's asset search as Nexus writes it, keeping the newest deploy of each store
@@ -123,5 +137,141 @@ class NexusCatalogTest {
     void searchGoesToTheServerOfTheRepository() {
         assertThat(NexusCatalog.searchUri(RepositoryAccess.RESTRICTED_URL, Map.of("group", "network.ike.data")))
                 .hasToString("https://nexus.tinkar.org/service/rest/v1/search/assets?group=network.ike.data");
+    }
+
+    @Test
+    void aSearchIsLimitedToTheRepositoryTheDashboardReadsThrough() {
+        assertThat(NexusCatalog.repositoryName(RepositoryAccess.RESTRICTED_URL)).contains("ike-restricted");
+        assertThat(NexusCatalog.repositoryName("https://nexus.example/nexus/repository/kb-group")).contains("kb-group");
+        assertThat(NexusCatalog.repositoryName("https://repo.example/maven2/")).as("not a Nexus repository address").isEmpty();
+        assertThat(NexusCatalog.repositoryName("not an address")).isEmpty();
+
+        RepositoryAccess restricted = new RepositoryAccess(RepositoryAccess.RESTRICTED_URL, "ike-restricted", Optional.empty());
+        assertThat(NexusCatalog.query(restricted, Optional.empty(), "kb-descriptor", "properties")).as("every group")
+                .containsExactly(Map.entry("repository", "ike-restricted"), Map.entry("maven.extension", "properties"),
+                        Map.entry("maven.classifier", "kb-descriptor"));
+        assertThat(NexusCatalog.query(new RepositoryAccess("https://repo.example/maven2/", "other", Optional.empty()),
+                Optional.of("org.example.kb"), "rkb", "zip")).as("no repository named, so the whole server")
+                .containsExactly(Map.entry("group", "org.example.kb"), Map.entry("maven.extension", "zip"),
+                        Map.entry("maven.classifier", "rkb"));
+    }
+
+    @Test
+    void theGroupsAskedAboutAreTheUsualOneAndEachADescriptorWasFoundIn() {
+        NexusCatalog.Attachment heart = new NexusCatalog.Attachment(new Coordinate("org.example.kb", "heart-kb", "1-SNAPSHOT"),
+                URI.create("https://nexus.example/heart"), Instant.EPOCH);
+        NexusCatalog.Attachment starter = new NexusCatalog.Attachment(new Coordinate("network.ike.foundation", "ike-kb", "1-SNAPSHOT"),
+                URI.create("https://nexus.example/ike"), Instant.EPOCH);
+        NexusCatalog.Attachment pizza = new NexusCatalog.Attachment(new Coordinate(NexusCatalog.GROUP, "pizza-kb", "1-SNAPSHOT"),
+                URI.create("https://nexus.example/pizza"), Instant.EPOCH);
+
+        assertThat(NexusCatalog.groups(List.of(heart, starter, pizza, heart)))
+                .containsExactly("network.ike.data", "network.ike.foundation", "org.example.kb");
+        assertThat(NexusCatalog.groups(List.of())).as("with no descriptor anywhere, the usual group still").containsExactly("network.ike.data");
+    }
+
+    /**
+     * A knowledge base is found by its descriptor under whatever group it deploys, and a zip is never
+     * asked for without a group. A {@link HttpServer} stands in for Nexus: it answers the asset search
+     * as Nexus does, by repository, group, extension and classifier, and serves the files.
+     */
+    @Test
+    void aKnowledgeBaseInAnyGroupIsFoundByItsDescriptorAndZipsAreAskedForGroupByGroup() throws Exception {
+        List<Map<String, String>> asked = new CopyOnWriteArrayList<>();
+        HttpServer nexus = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        String base = "http://127.0.0.1:" + nexus.getAddress().getPort();
+        List<Asset> assets = List.of(
+                new Asset("network.ike.data", "pizza-kb", "20250627.1-SNAPSHOT", "kb-descriptor", "properties"),
+                new Asset("network.ike.data", "pizza-kb", "20250627.1-SNAPSHOT", "icon", "png"),
+                new Asset("network.ike.data", "pizza-kb", "20250627.1-SNAPSHOT", "rkb", "zip"),
+                new Asset("network.ike.data", "undescribed-kb", "1-SNAPSHOT", "rkb", "zip"),
+                new Asset("org.example.kb", "heart-kb", "1-SNAPSHOT", "kb-descriptor", "properties"),
+                new Asset("org.example.kb", "heart-kb", "1-SNAPSHOT", "icon", "png"),
+                new Asset("org.example.kb", "heart-kb", "1-SNAPSHOT", "rkb", "zip"),
+                new Asset("org.example.kb", "heart-kb", "1-SNAPSHOT", "reasoned-pb", "zip"),
+                new Asset("dev.ikm.tinkar.data", "old-archive", "1-SNAPSHOT", "reasoned-sa", "zip"));
+        nexus.createContext("/service/rest/v1/search/assets", exchange -> {
+            Map<String, String> query = new LinkedHashMap<>();
+            for (String pair : exchange.getRequestURI().getRawQuery().split("&")) {
+                String[] parts = pair.split("=", 2);
+                query.put(parts[0], URLDecoder.decode(parts[1], StandardCharsets.UTF_8));
+            }
+            asked.add(query);
+            String items = assets.stream()
+                    .filter(asset -> query.get("repository").equals("ike-restricted"))
+                    .filter(asset -> !query.containsKey("group") || query.get("group").equals(asset.groupId()))
+                    .filter(asset -> query.get("maven.extension").equals(asset.extension())
+                            && query.get("maven.classifier").equals(asset.classifier()))
+                    .map(asset -> asset.json(base)).collect(Collectors.joining(","));
+            respond(exchange, ("{\"items\":[" + items + "],\"continuationToken\":null}").getBytes(StandardCharsets.UTF_8));
+        });
+        nexus.createContext("/repository/", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            Optional<Asset> found = assets.stream().filter(asset -> path.equals("/repository/hosted" + asset.path())).findFirst();
+            if (found.isEmpty()) {
+                exchange.sendResponseHeaders(404, -1);
+                exchange.close();
+            } else {
+                respond(exchange, found.get().extension().equals("properties")
+                        ? found.get().descriptor().getBytes(StandardCharsets.ISO_8859_1) : new byte[] {1, 2, 3});
+            }
+        });
+        nexus.start();
+        try {
+            RepositoryAccess access = new RepositoryAccess(base + "/repository/ike-restricted/", "ike-restricted", Optional.empty());
+            Coordinate pizza = new Coordinate("network.ike.data", "pizza-kb", "20250627.1-SNAPSHOT");
+            Coordinate heart = new Coordinate("org.example.kb", "heart-kb", "1-SNAPSHOT");
+
+            NexusCatalog.Catalog catalog = NexusCatalog.catalog(HttpClient.newHttpClient(), access);
+
+            assertThat(catalog.described().keySet()).containsExactlyInAnyOrder(pizza, heart);
+            assertThat(catalog.described().get(heart).descriptor().displayName()).isEqualTo("heart-kb, described");
+            assertThat(catalog.offers()).extracting(NexusCatalog.Offer::coordinate, NexusCatalog.Offer::classifier)
+                    .as("the stores and protobufs of the described knowledge bases, in both groups")
+                    .containsExactly(tuple(heart, "rkb"), tuple(heart, "reasoned-pb"), tuple(pizza, "rkb"));
+            assertThat(asked).as("only what the dashboard can download through its repository")
+                    .allSatisfy(query -> assertThat(query).containsEntry("repository", "ike-restricted"));
+            assertThat(asked).filteredOn(query -> !query.containsKey("group")).as("only the descriptors are asked for in every group")
+                    .singleElement().satisfies(query -> assertThat(query).containsEntry("maven.classifier", "kb-descriptor"));
+            assertThat(asked).filteredOn(query -> query.get("maven.extension").equals("zip"))
+                    .extracting(query -> query.get("group")).as("zips group by group, never where no knowledge base describes itself")
+                    .containsOnly("network.ike.data", "org.example.kb");
+
+            assertThat(NexusCatalog.list(HttpClient.newHttpClient(), access)).extracting(offer -> offer.coordinate().artifactId())
+                    .as("the stores of those groups, described or not").containsOnly("heart-kb", "pizza-kb", "undescribed-kb");
+        } finally {
+            nexus.stop(0);
+        }
+    }
+
+    private static void respond(HttpExchange exchange, byte[] body) throws IOException {
+        exchange.sendResponseHeaders(200, body.length);
+        try (OutputStream out = exchange.getResponseBody()) {
+            out.write(body);
+        }
+    }
+
+    /** One file Nexus serves, as its search describes it. */
+    private record Asset(String groupId, String artifactId, String baseVersion, String classifier, String extension) {
+
+        String path() {
+            return "/" + groupId.replace('.', '/') + "/" + artifactId + "/" + baseVersion + "/" + artifactId + "-"
+                    + baseVersion.replace("-SNAPSHOT", "") + "-20261130.224249-7-" + classifier + "." + extension;
+        }
+
+        String json(String base) {
+            return """
+                    {"downloadUrl":"%s/repository/hosted%s","path":"%s","repository":"hosted",
+                     "lastModified":"2026-11-30T22:45:16.945+00:00","fileSize":268,
+                     "maven2":{"classifier":"%s","extension":"%s","artifactId":"%s","version":"%s","groupId":"%s"}}
+                    """.formatted(base, path(), path(), classifier, extension, artifactId,
+                    baseVersion.replace("-SNAPSHOT", "") + "-20261130.224249-7", groupId);
+        }
+
+        String descriptor() {
+            return "descriptorLevel=1\ngroupId=" + groupId + "\nartifactId=" + artifactId + "\nversion=" + baseVersion
+                    + "\ndisplayName=" + artifactId + ", described\nlayout=rocks\nentityFormat=3\n"
+                    + "assembledAt=2026-11-30T22\\:43\\:35Z\naccess=restricted\nicon=META-INF/ike/icon.png\n";
+        }
     }
 }

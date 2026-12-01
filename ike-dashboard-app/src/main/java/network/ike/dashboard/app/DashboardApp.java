@@ -217,6 +217,15 @@ public final class DashboardApp extends Application {
         NoticeDismissals dismissals = NoticeDismissals.current();
         view.setDismissed(dismissals::dismissed);
         view.setOnDismiss(dismissals::dismiss);
+        view.setOnRestore(dismissals::restore);
+        KnownKnowledgeBases known = KnownKnowledgeBases.current();
+        view.setKnownKnowledgeBases((onNexus, here) -> known.record(onNexus, here, Instant.now()));
+        view.browser().setOnCollections(chosen -> {
+            // Kept as the preference names them, so the next start reads the same choice.
+            String named = String.join(",", chosen);
+            preferences.put(DashboardPreferences.Key.COLLECTIONS, named);
+            view.setCollections(DashboardSettings.collections(named));
+        });
         wireService(preferences);
         stage.setTitle("IKE Dashboard");
         stage.getIcons().setAll(icons());
