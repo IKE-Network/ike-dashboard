@@ -299,8 +299,10 @@ Each `property=value` is a property of the goals (`kind`, `collection`, `rocks`,
 `folder=<path>` names the project's folder, `~/knowledge-bases/<name>` unless given. Projects are
 kept apart from the knowledge bases in `~/Solor`. A name must be new: one that a project, a knowledge
 base in `~/Solor` or a knowledge base on Nexus already has is refused, and a free one is offered. The dashboard
-runs plugin version 282 to create a project, the first whose goals say `knowledgeSources` where 280
-and 281 said `layers`, and 281 to add a remote. Set `IKE_DASHBOARD_TOOLING_VERSION` to run another for both, such as a snapshot under
+runs plugin version 284 to create a project, and 281 to add a remote. 284 is the first whose created
+project names the repository its knowledge sources are read from (IKE-Network/ike-issues#1413): before
+it, the project's build found them only where a person's Maven settings add that repository. The draft
+says where they are read from, and names a mirror of those settings that would be read in its place. Set `IKE_DASHBOARD_TOOLING_VERSION` to run another for both, such as a snapshot under
 test. Working sets are made and changed by `ike-workspace-maven-plugin` 227; `IKE_DASHBOARD_PLATFORM_VERSION`
 names another.
 

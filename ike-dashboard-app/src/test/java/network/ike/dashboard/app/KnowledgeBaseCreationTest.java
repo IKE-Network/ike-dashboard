@@ -118,7 +118,7 @@ class KnowledgeBaseCreationTest {
 
     @Test
     void thePluginVersionIsTheDashboardsOwnUnlessTheEnvironmentNamesAnother() {
-        assertThat(KnowledgeBaseCreation.toolingVersion(Map.of(), KnowledgeBaseCreation.TOOLING_VERSION)).isEqualTo("282");
+        assertThat(KnowledgeBaseCreation.toolingVersion(Map.of(), KnowledgeBaseCreation.TOOLING_VERSION)).isEqualTo("284");
         assertThat(KnowledgeBaseCreation.toolingVersion(Map.of(), KnowledgeBaseCreation.REMOTE_TOOLING_VERSION))
                 .as("the remote goals came a version later").isEqualTo("281");
         assertThat(KnowledgeBaseCreation.toolingVersion(Map.of(KnowledgeBaseCreation.TOOLING_OVERRIDE, " 282-SNAPSHOT "),

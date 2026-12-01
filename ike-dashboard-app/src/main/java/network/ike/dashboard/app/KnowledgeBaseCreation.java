@@ -52,8 +52,12 @@ public final class KnowledgeBaseCreation {
     /** The plugin that contains the goals, as {@code groupId:artifactId}. */
     public static final String PLUGIN = "network.ike.tooling:ike-maven-plugin";
 
-    /** The plugin version the dashboard runs to create a project: the first whose goals name knowledge sources, not layers. */
-    public static final String TOOLING_VERSION = "282";
+    /**
+     * The plugin version the dashboard runs to create a project: the first whose created project names the
+     * repository its knowledge sources are read from, so its build finds them on a machine whose Maven settings
+     * add no such repository, and whose failed step says why it failed (IKE-Network/ike-issues#1413).
+     */
+    public static final String TOOLING_VERSION = "284";
 
     /** The variable that names another plugin version to run, such as a snapshot under test. */
     public static final String TOOLING_OVERRIDE = "IKE_DASHBOARD_TOOLING_VERSION";
