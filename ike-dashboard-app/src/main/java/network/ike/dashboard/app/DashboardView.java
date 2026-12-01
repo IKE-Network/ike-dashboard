@@ -46,6 +46,7 @@ import javafx.scene.control.MenuButton;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.ScrollPane;
+import javafx.scene.control.Separator;
 import javafx.scene.control.SplitPane;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableRow;
@@ -145,6 +146,14 @@ public final class DashboardView extends BorderPane {
     private final Button fromNexus = new Button("Get from Nexus…");
     private final NexusBrowser browser = new NexusBrowser();
     private Stage browserWindow;
+    /** Where the Nexus browser is while it is shown in a window of its own, and not inside a notice. */
+    private final StackPane browserHolder = new StackPane();
+    /**
+     * The notice whose action is open inside its own card, by its id: the question an upgrade or a reinstall
+     * asks, or the Nexus browser. One is open at a time. They opened as a dialog and as a window of their own
+     * until KEC asked for them inside the notice (2026-12-01, IKE-Network/ike-issues#1414).
+     */
+    private Optional<String> opened = Optional.empty();
     /** The git repositories inside the chosen folder, and the remote its change sets are given. */
     private final RepositoriesSection repositories = new RepositoriesSection(this::showDetail);
     /** The Projects tab: the projects that build knowledge bases, apart from the knowledge bases themselves. */
@@ -1205,6 +1214,7 @@ public final class DashboardView extends BorderPane {
         notices = Notices.compute(new Notices.Inputs(families, List.copyOf(unmanaged), statuses, nexusChecked, komets, kometRelease,
                 catalogLoaded ? Optional.of(catalog) : Optional.empty(), sync, collections, newOnNexus, dashboard, Instant.now()),
                 dismissed);
+        opened = opened.filter(id -> notices.stream().anyMatch(notice -> notice.id().equals(id)));
         long atRisk = notices.stream().filter(notice -> notice.urgency() == Notice.Urgency.AT_RISK).count();
         noticesTab.setText(notices.isEmpty() ? "Notices" : "Notices  ·  " + notices.size()
                 + (atRisk == 0 ? "" : "  (" + atRisk + " at risk)"));
@@ -1216,6 +1226,12 @@ public final class DashboardView extends BorderPane {
 
     private void showNoticesPane() {
         VBox box = noticesBox;                           // the notices fill the window, not the detail pane
+        // The browser is one control, moved into each redrawn grid: what was focused in it stays focused.
+        Node focused = getScene() == null ? null : getScene().getFocusOwner();
+        boolean inBrowser = false;
+        for (Node node = focused; node != null && !inBrowser; node = node.getParent()) {
+            inBrowser = node == browser;
+        }
         box.getChildren().clear();
         SelectableText title = SelectableText.of("Notices");
         title.setStyle("-fx-font-size: 20px; -fx-font-weight: bold;");
@@ -1231,6 +1247,9 @@ public final class DashboardView extends BorderPane {
                 .map(checked -> checked.current() ? "Nexus checked " + WHEN.format(checked.checkedAt())
                         : "Could not reach Nexus. This is what it listed at " + WHEN.format(checked.checkedAt()) + ".")
                 .orElse("Nexus not checked yet")));
+        if (inBrowser && browser.getScene() == getScene()) {
+            focused.requestFocus();
+        }
     }
 
     /** The Komet tab: the installed Komets as a list, as the knowledge bases are, and the chosen one's detail. */
@@ -1620,13 +1639,22 @@ public final class DashboardView extends BorderPane {
         grid.getColumnConstraints().setAll(words, act, link, dismissColumn);
         int row = 0;
         for (Notice notice : shown) {
-            noticeRow(grid, row++, notice);
+            row = noticeRow(grid, row, notice);
         }
         return grid;
     }
 
-    /** One notice as a row of the grid: its card, its words, and its actions in their columns. */
-    private void noticeRow(GridPane grid, int row, Notice notice) {
+    /**
+     * One notice as a row of the grid: its card, its words, and its actions in their columns. While its action is
+     * open, the card takes a second row beneath them for what the action opened: its question, or the Nexus
+     * browser.
+     *
+     * @return the next free row
+     */
+    private int noticeRow(GridPane grid, int row, Notice notice) {
+        boolean open = opened.filter(notice.id()::equals).isPresent();
+        Optional<Question> question = open ? notice.action().flatMap(this::question) : Optional.empty();
+        boolean browsing = open && notice.action().filter(NoticeAction.Browse.class::isInstance).isPresent();
         Region card = new Region();
         card.setStyle("-fx-background-radius: 6; -fx-background-color: " + switch (notice.urgency()) {
             case AT_RISK -> "#fdecea;";
@@ -1635,7 +1663,7 @@ public final class DashboardView extends BorderPane {
         });
         card.setMaxWidth(Double.MAX_VALUE);
         card.setMaxHeight(Double.MAX_VALUE);
-        grid.add(card, 0, row, 4, 1);
+        grid.add(card, 0, row, 4, question.isPresent() || browsing ? 2 : 1);
 
         SelectableText heading = SelectableText.of(notice.title());
         heading.setStyle("-fx-font-weight: bold;");
@@ -1665,11 +1693,19 @@ public final class DashboardView extends BorderPane {
             boolean upgrading = action instanceof NoticeAction.Upgrade(KnowledgeBase store, Coordinate c, String k)
                     && transferring(upgradeKey(store.path()));
             Button button = new Button(updating ? "Updating …" : upgrading ? "Upgrading …" : downloading ? "Downloading …"
-                    : action.label());
+                    : browsing ? "Close" : action.label());
             button.setDisable(updating || downloading || upgrading);
             button.setMinWidth(Region.USE_PREF_SIZE);
             button.setMaxWidth(Double.MAX_VALUE);
-            button.setOnAction(event -> act(action));
+            button.setOnAction(event -> {
+                if (browsing) {
+                    close();
+                } else {
+                    act(notice, action);
+                }
+            });
+            // A question has its own buttons beneath it; this one keeps its place, so the columns do not move.
+            button.setVisible(question.isEmpty());
             GridPane.setValignment(button, VPos.CENTER);
             GridPane.setMargin(button, new Insets(10, 6, 10, 0));
             grid.add(button, 1, row);
@@ -1694,19 +1730,122 @@ public final class DashboardView extends BorderPane {
         GridPane.setValignment(dismiss, VPos.CENTER);
         GridPane.setMargin(dismiss, new Insets(10, 10, 10, 2));
         grid.add(dismiss, 3, row);
+
+        if (question.isPresent()) {
+            grid.add(questionBox(question.get()), 0, row + 1, 4, 1);
+            return row + 2;
+        }
+        if (browsing) {
+            browser.setPrefHeight(BROWSER_HEIGHT);
+            GridPane.setMargin(browser, new Insets(0, 6, 8, 6));
+            grid.add(browser, 0, row + 1, 4, 1);
+            return row + 2;
+        }
+        return row + 1;
     }
 
-    private void act(NoticeAction action) {
+    /** How tall the Nexus browser is inside a notice: about ten knowledge bases, and its own two bars. */
+    private static final double BROWSER_HEIGHT = 420;
+
+    /** How wide the words of a question run inside a notice, so a wide window does not make long lines of them. */
+    private static final double QUESTION_WIDTH = 760;
+
+    /**
+     * What an action asks before it acts, shown inside its notice in place of a dialog.
+     *
+     * @param header  the question
+     * @param text    what going ahead does
+     * @param confirm the word on the button that goes ahead: the action's own
+     * @param run     goes ahead, or says why it cannot now
+     */
+    private record Question(String header, String text, String confirm, Runnable run) {
+    }
+
+    /** The question an action asks, when it asks one. An upgrade asks none while no Komet here can check it. */
+    private Optional<Question> question(NoticeAction action) {
+        return switch (action) {
+            case NoticeAction.Upgrade upgrade -> LauncherChoice.chooseForLoad(komets, upgrade.store())
+                    .map(validator -> new Question(upgradeHeader(upgrade.store()),
+                            upgradeText(upgrade.store(), validator.version()), upgrade.label(), () -> {
+                                // The question does not stop the person as a dialog did: ask again what has changed.
+                                if (upgradeValidator(upgrade.store()).isPresent()) {
+                                    onUpgrade.accept(upgrade);
+                                }
+                            }));
+            case NoticeAction.Reinstall reinstall -> Optional.of(new Question(reinstallHeader(reinstall.store()),
+                    reinstallText(reinstall.store()), reinstall.label(), () -> {
+                        if (!refusedWhileOpen("Reinstall " + reinstall.store().displayName(), List.of(reinstall.store()))) {
+                            onReinstall.accept(reinstall);
+                        }
+                    }));
+            default -> Optional.empty();
+        };
+    }
+
+    /** A question inside its notice: what going ahead does, then Cancel and the action's own word. */
+    private Node questionBox(Question question) {
+        SelectableText header = heading(question.header());
+        SelectableText text = SelectableText.of(question.text());
+        text.setMaxWidth(QUESTION_WIDTH);
+        Button cancel = new Button("Cancel");
+        cancel.setId("notice-question-cancel");
+        cancel.setMinWidth(Region.USE_PREF_SIZE);
+        cancel.setOnAction(event -> close());
+        Button confirm = new Button(question.confirm());
+        confirm.setId("notice-question-confirm");
+        confirm.setMinWidth(Region.USE_PREF_SIZE);
+        confirm.setOnAction(event -> {
+            opened = Optional.empty();
+            question.run().run();
+            refreshNotices();
+        });
+        // Neither is the window's default button: Enter pressed elsewhere in the window must not go ahead.
+        HBox buttons = new HBox(8, cancel, confirm);
+        buttons.setAlignment(Pos.CENTER_RIGHT);
+        VBox box = new VBox(8, new Separator(), header, text, buttons);
+        box.setId("notice-question");
+        GridPane.setMargin(box, new Insets(0, 10, 12, 14));
+        return box;
+    }
+
+    /** Opens a notice's action inside its card, closing whatever another notice had open. */
+    private void open(Notice notice) {
+        opened = Optional.of(notice.id());
+        refreshNotices();
+    }
+
+    /** Closes what a notice has open. */
+    private void close() {
+        opened = Optional.empty();
+        refreshNotices();
+    }
+
+    private void act(Notice notice, NoticeAction action) {
         switch (action) {
             case NoticeAction.Download(Coordinate coordinate, String classifier) -> onDownload.accept(coordinate, classifier);
             case NoticeAction.InstallCopy(Coordinate coordinate, String classifier) -> onDownload.accept(coordinate, classifier);
-            case NoticeAction.Upgrade upgrade -> confirmUpgrade(upgrade);
-            case NoticeAction.Reinstall reinstall -> confirmReinstall(reinstall);
+            case NoticeAction.Upgrade upgrade -> {
+                if (upgradeValidator(upgrade.store()).isPresent()) {
+                    open(notice);
+                }
+            }
+            case NoticeAction.Reinstall reinstall -> {
+                if (!refusedWhileOpen("Reinstall " + reinstall.store().displayName(), List.of(reinstall.store()))) {
+                    open(notice);
+                }
+            }
             case NoticeAction.InstallKomet(KometRelease release) -> onInstallKomet.accept(release);
             case NoticeAction.UpdateDashboard(KometRelease release) -> onUpdateDashboard.accept(release);
             case NoticeAction.MoveDashboard() -> onMoveDashboard.run();
             case NoticeAction.Show(String family) -> select(family);
-            case NoticeAction.Browse() -> openBrowser();
+            case NoticeAction.Browse() -> {
+                // The browser is one control: it leaves its window to be shown inside the notice.
+                if (browserWindow != null) {
+                    browserWindow.hide();
+                }
+                onBrowse.run();
+                open(notice);
+            }
         }
     }
 
@@ -2178,14 +2317,28 @@ public final class DashboardView extends BorderPane {
         return families.stream().map(family -> family.name().toLowerCase(Locale.ROOT)).collect(Collectors.toSet());
     }
 
+    /**
+     * Shows the Nexus browser in a window of its own, for the places that are not a notice: the list's button and
+     * a link to a knowledge base that is not downloaded. A notice shows it inside its own card instead.
+     */
     private void openBrowser() {
         if (browserWindow == null) {
             browserWindow = new Stage();
             browserWindow.setTitle("Knowledge bases on Nexus");
-            browserWindow.setScene(new Scene(browser, 860, 460));
+            browserWindow.setScene(new Scene(browserHolder, 860, 460));
             if (getScene() != null) {
                 browserWindow.initOwner(getScene().getWindow());
             }
+        }
+        // The browser is one control: it leaves the notice it was open in.
+        boolean wasInNotice = notices.stream().anyMatch(notice -> opened.filter(notice.id()::equals).isPresent()
+                && notice.action().filter(NoticeAction.Browse.class::isInstance).isPresent());
+        if (wasInNotice) {
+            opened = Optional.empty();
+        }
+        browserHolder.getChildren().setAll(browser);
+        if (wasInNotice) {
+            refreshNotices();
         }
         onBrowse.run();
         browserWindow.show();
@@ -2656,14 +2809,26 @@ public final class DashboardView extends BorderPane {
     }
 
 
-    private void confirmUpgrade(NoticeAction.Upgrade action) {
-        KnowledgeBase store = action.store();
+    /**
+     * The Komet that checks an upgraded copy, when the copy can be upgraded now. When it cannot, says why: a
+     * Komet has it open, or no Komet here can load its change sets.
+     */
+    private Optional<KometInstallation> upgradeValidator(KnowledgeBase store) {
         if (refusedWhileOpen("Upgrade " + store.displayName(), List.of(store))) {
-            return;
+            return Optional.empty();
         }
         Optional<KometInstallation> validator = LauncherChoice.chooseForLoad(komets, store);
         if (validator.isEmpty()) {
             setMessage("Upgrading needs Komet " + LauncherChoice.LOAD_CHANGE_SETS_SINCE + " or later");
+        }
+        return validator;
+    }
+
+    /** Asks about an upgrade in a dialog, from a copy's own panel and menu. A notice asks inside its card. */
+    private void confirmUpgrade(NoticeAction.Upgrade action) {
+        KnowledgeBase store = action.store();
+        Optional<KometInstallation> validator = upgradeValidator(store);
+        if (validator.isEmpty()) {
             return;
         }
         Alert alert = new Alert(Alert.AlertType.CONFIRMATION);
@@ -2793,6 +2958,7 @@ public final class DashboardView extends BorderPane {
                 + " separate. Each keeps its own change sets and is upgraded on its own.";
     }
 
+    /** Asks about a reinstall in a dialog, from a copy's own panel and menu. A notice asks inside its card. */
     private void confirmReinstall(NoticeAction.Reinstall action) {
         KnowledgeBase store = action.store();
         if (refusedWhileOpen("Reinstall " + store.displayName(), List.of(store))) {
@@ -2800,18 +2966,38 @@ public final class DashboardView extends BorderPane {
         }
         Alert alert = new Alert(Alert.AlertType.CONFIRMATION);
         alert.setTitle("Reinstall");
-        alert.setHeaderText("Reinstall " + store.displayName() + " from scratch?");
-        alert.setContentText("This moves the folder " + store.whereShown() + " to the " + Finder.trashName()
-                + " with everything in it, including your change sets, preferences and repositories. It takes up "
-                + DashboardCommand.size(store.sizeBytes()) + ".\n\nThen the latest version downloads into a new folder"
-                + " with the same name. You can restore the old folder from the " + Finder.trashName()
-                + " if you need it.");
+        alert.setHeaderText(reinstallHeader(store));
+        alert.setContentText(reinstallText(store));
         alert.getButtonTypes().setAll(ButtonType.CANCEL, ButtonType.OK);
         if (getScene() != null) {
             alert.initOwner(getScene().getWindow());
         }
         SelectableText.in(alert);
         alert.showAndWait().filter(ButtonType.OK::equals).ifPresent(ok -> onReinstall.accept(action));
+    }
+
+    /**
+     * The question a reinstall asks.
+     *
+     * @param store the copy to reinstall
+     * @return the question
+     */
+    static String reinstallHeader(KnowledgeBase store) {
+        return "Reinstall " + store.displayName() + " from scratch?";
+    }
+
+    /**
+     * What a reinstall does, naming the copy by its folder.
+     *
+     * @param store the copy to reinstall
+     * @return the text
+     */
+    static String reinstallText(KnowledgeBase store) {
+        return "This moves the folder " + store.whereShown() + " to the " + Finder.trashName()
+                + " with everything in it, including your change sets, preferences and repositories. It takes up "
+                + DashboardCommand.size(store.sizeBytes()) + ".\n\nThen the latest version downloads into a new folder"
+                + " with the same name. You can restore the old folder from the " + Finder.trashName()
+                + " if you need it.";
     }
 
 

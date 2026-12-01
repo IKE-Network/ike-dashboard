@@ -317,7 +317,7 @@ public final class Notices {
             notices.add(new Notice("collection:" + collection + ":" + String.join(",", sorted), Notice.Urgency.NEWS,
                     plural(sorted.size(), collection + " knowledge base", collection + " knowledge bases") + " not downloaded",
                     "The dashboard keeps the " + collection + " collection at hand: " + String.join(", ", sorted)
-                            + ". The Nexus window lists them first.",
+                            + ". Browse Nexus lists them first.",
                     Optional.empty(), Optional.of(new NoticeAction.Browse()), inputs.nexusChecked()));
         });
         if (more > 0) {

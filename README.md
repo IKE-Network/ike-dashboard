@@ -114,6 +114,12 @@ From then on it updates itself (see [Self-update](#self-update)). The links neve
   Dismiss names the knowledge base and no deploy, so it holds when the knowledge base is deployed again.
   The others not downloaded are counted in one card, or in their collection's card.
 
+  A notice opens what its action needs inside its own card, not in a dialog or a window of its own. *Upgrade*
+  and *Reinstall* show their question there, with *Cancel* and the action's own button. *Browse Nexus* shows
+  the Nexus browser there, and the notice's button then reads *Close*. One notice is open at a time. From
+  *Get from Nexus…* and from a link to a knowledge base that is not downloaded, which are no notice's, the
+  browser still opens in its window.
+
   The Nexus window is where this is managed. *Status* says *In ~/Solor* of a knowledge base that is here
   and *Dismissed* of one dismissed from Notices. *Dismiss* stops Notices from mentioning the chosen one, and
   *Undo Dismiss* takes that back. It is offered for a knowledge base that is not here and has a database
