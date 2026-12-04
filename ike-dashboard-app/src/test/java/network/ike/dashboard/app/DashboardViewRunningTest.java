@@ -1,0 +1,208 @@
+package network.ike.dashboard.app;
+
+import javafx.application.Platform;
+import javafx.scene.Scene;
+import javafx.scene.control.MenuItem;
+import javafx.scene.control.TableRow;
+import javafx.scene.control.TableView;
+import javafx.scene.control.TitledPane;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import java.nio.file.Path;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * The Running list in the window (KEC, 2026-12-03, addition 3 of decision 25 of {@code dev-ike-dashboard};
+ * IKE-Network/ike-issues#1425): the Komet tab lists the Komets that are running above the Komets installed,
+ * each with its folder, its version, when it started, its memory, its process, its driver port when it has
+ * one, and what it was started for. Drawn to {@code target/dashboard-running.png}.
+ */
+class DashboardViewRunningTest {
+
+    private static final long GIB = HeapSizing.GIB;
+    private static final Coordinate PIZZA = new Coordinate("network.ike.data", "pizza-kb", "20250627.1-SNAPSHOT");
+    private static final KometInstallation BUILT_HERE = komet("26.1203.1802", true);
+    private static final KometInstallation LATEST = komet("26.1125.228", false);
+    private static final Path ELSEWHERE = Path.of(System.getProperty("user.home"), "scratch", "pizza-elsewhere");
+
+    /** A Komet from a release, on a folder the window lists, started with no word of what it is for. */
+    private static final RunningKomets.Row PLAIN = row(40585, LATEST.bundle().resolve("bin").resolve("java"),
+            Instant.parse("2026-12-03T22:02:00Z"), "-Xmx42g", "--kb=" + Path.of("/Solor", "pizza-kb"));
+
+    /** A Komet built on this computer, on a copy, with a driver port and what it was started for. */
+    private static final RunningKomets.Row TRIAL = row(47123, BUILT_HERE.bundle().resolve("bin").resolve("java"),
+            Instant.parse("2026-12-04T15:15:00Z"), "-Xmx8g", "-Drocks.blockCache.bytes=" + GIB, "-Ddriver.port=47790",
+            RunningKomets.option("trial of the Running list"), "--kb=" + Path.of("/Solor", "pizza-trial"));
+
+    /** A Komet that is not installed, started from a build, on a folder the window does not list. */
+    private static final RunningKomets.Row FROM_A_BUILD = row(50001, Path.of("/build", "kometRuntimeImage", "bin", "java"),
+            Instant.parse("2026-12-04T15:40:00Z"), "-Xmx16g", "--kb=" + ELSEWHERE);
+
+    @BeforeAll
+    static void startHeadless() throws Exception {
+        System.setProperty("glass.platform", "Monocle");
+        System.setProperty("monocle.platform", "Headless");
+        System.setProperty("prism.order", "sw");
+        CompletableFuture<Void> started = new CompletableFuture<>();
+        try {
+            Platform.startup(() -> started.complete(null));
+        } catch (IllegalStateException alreadyStarted) {
+            started.complete(null);
+        }
+        started.get(30, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void theKometTabListsTheKometsThatAreRunningAboveTheKometsInstalled() throws Exception {
+        CompletableFuture<List<String>> headings = new CompletableFuture<>();
+        CompletableFuture<List<List<String>>> rows = new CompletableFuture<>();
+        CompletableFuture<String> title = new CompletableFuture<>();
+        CompletableFuture<List<String>> words = new CompletableFuture<>();
+        CompletableFuture<List<String>> menu = new CompletableFuture<>();
+        CompletableFuture<List<String>> marks = new CompletableFuture<>();
+        CompletableFuture<javafx.scene.image.WritableImage> drawn = new CompletableFuture<>();
+        Platform.runLater(() -> {
+            try {
+                DashboardView view = new DashboardView();
+                view.setKomets(List.of(BUILT_HERE, LATEST));
+                view.setFamilies(List.of(new KnowledgeBaseFamily("pizza-kb", List.of(store("pizza-kb"))),
+                        new KnowledgeBaseFamily("pizza-trial", List.of(store("pizza-trial")))));
+                view.setRunning(List.of(PLAIN, TRIAL, FROM_A_BUILD));
+                Scene scene = new Scene(view, 1080, 640);
+                view.showKomets();
+                view.applyCss();
+                view.layout();
+                TableView<RunningKomets.Row> table = table(view);
+                headings.complete(table.getColumns().stream().map(column -> column.getText()).toList());
+                rows.complete(table.getItems().stream().map(row -> table.getColumns().stream()
+                        .map(column -> String.valueOf(column.getCellData(row))).toList()).toList());
+                title.complete(pane(view).getText());
+                words.complete(Words.of(pane(view)));
+                menu.complete(table.lookupAll(".table-row-cell").stream().map(TableRow.class::cast)
+                        .filter(row -> row.getItem() == TRIAL).findFirst().orElseThrow()
+                        .getContextMenu().getItems().stream().map(MenuItem::getText).toList());
+                marks.complete(Words.of(view.lookup("#komet-list")));
+                drawn.complete(scene.snapshot(null));
+            } catch (RuntimeException | AssertionError e) {
+                for (CompletableFuture<?> future : List.of(headings, rows, title, words, menu, marks, drawn)) {
+                    future.completeExceptionally(e);
+                }
+            }
+        });
+
+        write(drawn.get(30, TimeUnit.SECONDS), Path.of("target", "dashboard-running.png"));
+        assertThat(title.get(30, TimeUnit.SECONDS)).isEqualTo("Running (3)");
+        assertThat(headings.get(30, TimeUnit.SECONDS)).containsExactly("Folder", "Komet", "Started", "Memory", "Process",
+                "Driver port", "Started for");
+        ZoneId here = ZoneId.systemDefault();
+        assertThat(rows.get(30, TimeUnit.SECONDS)).containsExactly(
+                List.of("pizza-kb", "26.1125.228", PLAIN.startedText(here), "42 GB heap", "40585", "", ""),
+                List.of("pizza-trial", "26.1203.1802, built on this computer", TRIAL.startedText(here), "8 GB heap, 1 GB cache",
+                        "47123", "47790", "trial of the Running list"),
+                List.of("~/scratch/pizza-elsewhere", "not installed", FROM_A_BUILD.startedText(here), "16 GB heap", "50001", "", ""));
+        assertThat(words.get(30, TimeUnit.SECONDS))
+                .contains("Every Komet that is running on this computer is listed, whoever started it.");
+        assertThat(menu.get(30, TimeUnit.SECONDS)).containsExactly("Show the folder in " + Finder.name(), "Copy");
+        assertThat(marks.get(30, TimeUnit.SECONDS)).as("the Komets installed are still listed below")
+                .contains("Komet 26.1203.1802", "Komet 26.1125.228");
+    }
+
+    @Test
+    void theListSaysSoWhenNoKometIsRunning() throws Exception {
+        CompletableFuture<List<String>> atFirst = new CompletableFuture<>();
+        CompletableFuture<String> withOne = new CompletableFuture<>();
+        CompletableFuture<List<String>> afterItQuit = new CompletableFuture<>();
+        CompletableFuture<Boolean> tableGone = new CompletableFuture<>();
+        Platform.runLater(() -> {
+            try {
+                DashboardView view = new DashboardView();
+                view.setKomets(List.of(LATEST));
+                new Scene(view, 1080, 640);
+                view.showKomets();
+                view.applyCss();
+                view.layout();
+                atFirst.complete(titled(view));
+                view.setRunning(List.of(PLAIN));
+                view.applyCss();
+                view.layout();
+                withOne.complete(pane(view).getText() + ": " + table(view).getItems().size());
+                view.setRunning(List.of());
+                view.applyCss();
+                view.layout();
+                afterItQuit.complete(titled(view));
+                tableGone.complete(view.lookup("#" + DashboardView.RUNNING_ID) == null);
+            } catch (RuntimeException | AssertionError e) {
+                for (CompletableFuture<?> future : List.of(atFirst, withOne, afterItQuit, tableGone)) {
+                    future.completeExceptionally(e);
+                }
+            }
+        });
+
+        assertThat(atFirst.get(30, TimeUnit.SECONDS)).containsExactly("Running (0)", "No Komet is running.");
+        assertThat(withOne.get(30, TimeUnit.SECONDS)).isEqualTo("Running (1): 1");
+        assertThat(afterItQuit.get(30, TimeUnit.SECONDS)).containsExactly("Running (0)", "No Komet is running.");
+        assertThat(tableGone.get(30, TimeUnit.SECONDS)).isTrue();
+    }
+
+    /** The Running section's title, then the words in it. */
+    private static List<String> titled(DashboardView view) {
+        TitledPane pane = pane(view);
+        List<String> words = new java.util.ArrayList<>(List.of(pane.getText()));
+        words.addAll(Words.of(pane.getContent()));
+        return words;
+    }
+
+    private static TitledPane pane(DashboardView view) {
+        return view.lookupAll(".titled-pane").stream().map(TitledPane.class::cast)
+                .filter(pane -> pane.getText().startsWith("Running")).findFirst().orElseThrow();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static TableView<RunningKomets.Row> table(DashboardView view) {
+        return (TableView<RunningKomets.Row>) view.lookup("#" + DashboardView.RUNNING_ID);
+    }
+
+    private static RunningKomets.Row row(long pid, Path java, Instant started, String... options) {
+        List<String> arguments = new java.util.ArrayList<>(List.of(options));
+        arguments.addAll(arguments.size() - 1, List.of("-m", "dev.ikm.komet.desktop/dev.ikm.komet.desktop.KometLauncher"));
+        return RunningKomets.row(HeapSizing.running(pid, arguments, 64 * GIB), Optional.of(java.toString()), arguments,
+                Optional.of(started), List.of(BUILT_HERE, LATEST));
+    }
+
+    private static void write(javafx.scene.image.WritableImage image, Path png) throws Exception {
+        int width = (int) image.getWidth();
+        int height = (int) image.getHeight();
+        java.awt.image.BufferedImage buffered = new java.awt.image.BufferedImage(width, height,
+                java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        javafx.scene.image.PixelReader pixels = image.getPixelReader();
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                buffered.setRGB(x, y, pixels.getArgb(x, y));
+            }
+        }
+        java.nio.file.Files.createDirectories(png.getParent());
+        javax.imageio.ImageIO.write(buffered, "png", png.toFile());
+    }
+
+    private static KometInstallation komet(String version, boolean builtHere) {
+        Path bundle = Path.of("/Applications/IKE/Komet-test-does-not-exist/komet-" + version);
+        return new KometInstallation("Komet " + version, version, bundle, bundle.resolve("bin/launchKomet"), builtHere);
+    }
+
+    private static KnowledgeBase store(String name) {
+        KnowledgeBaseDescriptor descriptor = new KnowledgeBaseDescriptor(1, PIZZA, Optional.empty(), "Pizza", "rocks", 3,
+                Instant.parse("2026-10-23T23:23:18Z"), "public", "META-INF/ike/icon.png");
+        return new KnowledgeBase(name, Path.of("/Solor", name), StoreKind.ROCKS, 1_000_000, Optional.of(PIZZA),
+                Map.of(KnowledgeBase.ENTITY_FORMAT, "3"), Instant.parse("2026-10-23T23:23:18Z"),
+                DescriptorCheck.met(descriptor));
+    }
+}

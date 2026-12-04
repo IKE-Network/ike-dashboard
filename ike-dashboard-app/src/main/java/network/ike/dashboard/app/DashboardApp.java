@@ -70,6 +70,9 @@ public final class DashboardApp extends Application {
      */
     static final Duration REFRESH_INTERVAL = Duration.ofHours(1);
 
+    /** How often the Komets that are running are read again from the computer's list of processes. */
+    static final Duration RUNNING_INTERVAL = Duration.ofSeconds(5);
+
     /** Transfers under way at once; the next waits its turn, saying so. */
     static final int TRANSFERS_AT_ONCE = 3;
 
@@ -116,6 +119,8 @@ public final class DashboardApp extends Application {
     private static final java.time.Duration NOTES_AGE = java.time.Duration.ofMinutes(10);
     private volatile Instant notesFetched;
     private volatile List<KometInstallation> komets = List.of();
+    /** The Komets that are running, as the window last showed them; read and written on the clock's thread. */
+    private List<RunningKomets.Row> runningShown;
     private final Map<Path, Long> dataBytes = new ConcurrentHashMap<>();
     private DashboardView view;
     private volatile String selectAfterRefresh;
@@ -247,6 +252,24 @@ public final class DashboardApp extends Application {
         // one would otherwise keep its notices until Refresh was clicked (KEC, 2026-11-12).
         long interval = REFRESH_INTERVAL.toMinutes();
         clock.scheduleAtFixedRate(() -> Platform.runLater(this::refresh), interval, interval, TimeUnit.MINUTES);
+        // A Komet starts and quits outside the window, so the Running list is read again every few seconds.
+        clock.scheduleWithFixedDelay(this::readRunning, 0, RUNNING_INTERVAL.toSeconds(), TimeUnit.SECONDS);
+    }
+
+    /**
+     * Reads the Komets that are running, on the clock's thread, and shows them when they are not the ones
+     * shown: a Komet started or quit, or a Komet was installed that gives a running one its version.
+     */
+    private void readRunning() {
+        try {
+            List<RunningKomets.Row> rows = RunningKomets.current(komets);
+            if (!rows.equals(runningShown)) {
+                runningShown = rows;
+                Platform.runLater(() -> view.setRunning(rows));
+            }
+        } catch (RuntimeException e) {
+            // A reading that fails is tried again at the next one; an exception here would end them all.
+        }
     }
 
     @Override

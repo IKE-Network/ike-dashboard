@@ -259,24 +259,14 @@ public final class HeapSizing {
          * @return the machine
          */
         public static Machine current(List<KometInstallation> komets) {
-            long physical = ((com.sun.management.OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean())
-                    .getTotalMemorySize();
-            List<Path> bundles = komets.stream().filter(komet -> !KometLauncher.takesHeap(komet))
-                    .map(KometInstallation::executable).toList();
+            long physical = physicalMemory();
+            List<Path> bundles = fixedHeapLaunchers(komets);
             long self = ProcessHandle.current().pid();
             List<Running> running = new ArrayList<>();
             ProcessHandle.allProcesses().filter(process -> process.pid() != self).forEach(process -> {
                 ProcessHandle.Info info = process.info();
-                List<String> arguments = info.arguments().map(List::of).orElse(List.of());
-                Optional<String> command = info.command();
-                if (arguments.stream().anyMatch(argument -> argument.contains("dev.ikm.komet.desktop"))) {
-                    running.add(HeapSizing.running(process.pid(), arguments, physical));
-                } else if (command.map(Path::of).filter(bundles::contains).isPresent()) {
-                    // A jpackage launcher passes its options to the JVM inside the process, so its
-                    // command line shows none: its heap is the fixed one every such Komet starts at.
-                    Optional<Path> store = argument(arguments, "--kb=").map(Path::of);
-                    running.add(new Running(process.pid(), store, FIXED_HEAP, store.map(HeapSizing::rocksDefaultCache).orElse(0L)));
-                }
+                claim(process.pid(), info.command(), info.arguments().map(List::of).orElse(List.of()), bundles, physical)
+                        .ifPresent(running::add);
             });
             return new Machine(physical, running);
         }
@@ -625,6 +615,76 @@ public final class HeapSizing {
     }
 
     /**
+     * This machine's physical RAM.
+     *
+     * @return the bytes
+     */
+    static long physicalMemory() {
+        return ((com.sun.management.OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean())
+                .getTotalMemorySize();
+    }
+
+    /**
+     * The launchers of the installed Komets that fix their heap at build: application bundles, whose
+     * running process is the launcher itself.
+     *
+     * @param komets the Komets installed
+     * @return their launchers
+     */
+    static List<Path> fixedHeapLaunchers(List<KometInstallation> komets) {
+        return komets.stream().filter(komet -> !KometLauncher.takesHeap(komet)).map(KometInstallation::executable).toList();
+    }
+
+    /**
+     * What a process claims, if it is a Komet: a Java program whose command line names Komet's module,
+     * or the launcher of an installed application bundle. The memory budget and the list of the Komets
+     * that are running ({@link RunningKomets}) read a process the same way.
+     *
+     * <p>A shell whose command line only mentions the module is no Komet: a command that looks for one,
+     * such as {@code ps | grep dev.ikm.komet.desktop}, is not counted as one.
+     *
+     * @param pid       the process
+     * @param command   its program, when the operating system gives it
+     * @param arguments its arguments; none where the operating system gives none, as on Windows
+     * @param bundles   the launchers that fix their heap ({@link #fixedHeapLaunchers})
+     * @param physical  the machine's physical RAM
+     * @return what it claims, or empty when it is not a Komet
+     */
+    static Optional<Running> claim(long pid, Optional<String> command, List<String> arguments, List<Path> bundles,
+                                   long physical) {
+        if (command.filter(HeapSizing::java).isPresent()
+                && arguments.stream().anyMatch(argument -> argument.contains(KometInstallation.BUNDLE_IDENTIFIER))) {
+            return Optional.of(running(pid, arguments, physical));
+        }
+        if (command.map(Path::of).filter(bundles::contains).isPresent()) {
+            // A jpackage launcher passes its options to the JVM inside the process, so its
+            // command line shows none: its heap is the fixed one every such Komet starts at.
+            Optional<Path> store = argument(arguments, "--kb=").map(Path::of);
+            return Optional.of(new Running(pid, store, FIXED_HEAP, store.map(HeapSizing::rocksDefaultCache).orElse(0L)));
+        }
+        return Optional.empty();
+    }
+
+    /** Whether a program is the Java launcher: {@code java}, or {@code java.exe} on Windows. */
+    private static boolean java(String command) {
+        String name = Path.of(command).getFileName().toString().toLowerCase(Locale.ROOT);
+        return name.equals("java") || name.equals("java.exe");
+    }
+
+    /**
+     * The last value an argument of a command line gives after a prefix, such as the folder after
+     * {@code --kb=}.
+     *
+     * @param arguments the arguments
+     * @param prefix    what the argument starts with
+     * @return what follows the prefix in the last such argument, or empty when there is none
+     */
+    static Optional<String> argument(List<String> arguments, String prefix) {
+        return arguments.stream().filter(argument -> argument.startsWith(prefix))
+                .map(argument -> argument.substring(prefix.length())).reduce((first, last) -> last);
+    }
+
+    /**
      * A Komet's claim from its command line: its last {@code -Xmx}, else the JVM's default of a quarter
      * of physical RAM; its last cache property, else Rocks' default when its store is a Rocks store.
      *
@@ -656,11 +716,6 @@ public final class HeapSizing {
 
     private static long rocksDefaultCache(Path store) {
         return Files.isDirectory(store.resolve("rocks")) ? DEFAULT_CACHE : 0;
-    }
-
-    private static Optional<String> argument(List<String> arguments, String prefix) {
-        return arguments.stream().filter(argument -> argument.startsWith(prefix))
-                .map(argument -> argument.substring(prefix.length())).reduce((first, last) -> last);
     }
 
     /**

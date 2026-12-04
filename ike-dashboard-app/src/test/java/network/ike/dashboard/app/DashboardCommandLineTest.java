@@ -24,7 +24,7 @@ class DashboardCommandLineTest {
         String reason = written.toString(StandardCharsets.UTF_8).strip();
         assertThat(reason).as("the reason, with no stack trace").doesNotContain("\tat ").hasLineCount(1)
                 .startsWith("Unknown command no-such-command; use list, ")
-                .endsWith("copy, open, trash, komet-trash, komet-install-folder");
+                .endsWith("copy, open, trash, komet-trash, komet-install-folder, running");
     }
 
     @Test

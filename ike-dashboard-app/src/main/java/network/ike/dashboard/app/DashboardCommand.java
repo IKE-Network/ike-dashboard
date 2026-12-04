@@ -73,7 +73,7 @@ import java.util.stream.Collectors;
  * dashboard-latest [repository-url]     the newest IKE Dashboard on Nexus
  * self-update [application]             replace a dashboard with the newest, once this command has
  *                                       ended, and open it (default: the application running this)
- * copy, open, trash, komet-trash, komet-install-folder
+ * copy, open, trash, komet-trash, komet-install-folder, running
  *                                       the window's actions, with the window's refusals: {@link WindowCommands}
  * </pre>
  *

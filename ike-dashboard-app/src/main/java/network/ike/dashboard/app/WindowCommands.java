@@ -19,6 +19,7 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -33,23 +34,28 @@ import java.util.stream.Collectors;
 /**
  * The window's actions on the command line (KEC, 2026-12-03, decision 25 of the {@code dev-ike-dashboard}
  * topic; IKE-Network/ike-issues#1422): a folder of a knowledge base copied, opened in a Komet, or moved to
- * the Trash; an installed Komet moved to the Trash; and a Komet that was built on this computer installed
- * from its folder. Each command runs what the window runs, with the window's refusals.
+ * the Trash; an installed Komet moved to the Trash; a Komet that was built on this computer installed
+ * from its folder; and the Komets that are running listed (addition 3 of that decision;
+ * IKE-Network/ike-issues#1425). Each command runs what the window runs, with the window's refusals.
  *
  * <pre>
  * copy &lt;folder&gt; &lt;new-name&gt;                 copy a folder of ~/Solor into a new folder beside it, with its
  *                                         change sets, preferences and repositories
- * open &lt;folder&gt; [komet=&lt;version&gt;] [assistant=yes|no] [memory=full|less]
+ * open &lt;folder&gt; [komet=&lt;version&gt;] [assistant=yes|no] [memory=full|less] [for=&lt;a few words&gt;]
  *                                         open a folder of ~/Solor in Komet: the Komet it is set to, else the
  *                                         latest, unless komet= names another; as the person with the
  *                                         assistant or with no assistant, as the folder is set unless
- *                                         assistant= says; what the command line says is used once, not kept
+ *                                         assistant= says; what the command line says is used once, not kept;
+ *                                         for= says what the Komet is started for, which running then shows
  * trash &lt;folder&gt; … [unsaved=trash]        move folders of ~/Solor to the Trash
  * komet-trash &lt;version&gt; … [unopenable=accept]  move installed Komets to the Trash
  * komet-install-folder &lt;folder&gt; [version=&lt;version&gt;]
  *                                         install a Komet that was built on this computer, from its folder or
  *                                         from the working set that built it; it is listed as built on this
  *                                         computer and is never the latest Komet
+ * running                                 the Komets that are running: for each, its folder, its version, when
+ *                                         it started, its memory, its process, its driver port when it has
+ *                                         one, and what it was started for
  * </pre>
  *
  * <p>The window asks a question before some of these: whether to open a knowledge base that does not fit
@@ -71,13 +77,15 @@ final class WindowCommands {
         /** Copies a folder of a knowledge base. */
         COPY("copy", "copy <folder> <new-name>"),
         /** Opens a folder of a knowledge base in a Komet. */
-        OPEN("open", "open <folder> [komet=<version>] [assistant=yes|no] [memory=full|less]"),
+        OPEN("open", "open <folder> [komet=<version>] [assistant=yes|no] [memory=full|less] [for=<a few words>]"),
         /** Moves folders of knowledge bases to the Trash. */
         TRASH("trash", "trash <folder> … [unsaved=trash]"),
         /** Moves installed Komets to the Trash. */
         KOMET_TRASH("komet-trash", "komet-trash <version> … [unopenable=accept]"),
         /** Installs a Komet that was built on this computer. */
-        KOMET_INSTALL_FOLDER("komet-install-folder", "komet-install-folder <folder> [version=<version>]");
+        KOMET_INSTALL_FOLDER("komet-install-folder", "komet-install-folder <folder> [version=<version>]"),
+        /** Lists the Komets that are running. */
+        RUNNING("running", "running");
 
         private final String word;
         private final String usage;
@@ -291,6 +299,7 @@ final class WindowCommands {
             case TRASH -> trash(words, out, context);
             case KOMET_TRASH -> kometTrash(words, out, context);
             case KOMET_INSTALL_FOLDER -> kometInstallFolder(words, out, context);
+            case RUNNING -> running(words, out, context);
         }
         return true;
     }
@@ -319,24 +328,53 @@ final class WindowCommands {
      * What a launch from the command line starts: decided without starting anything, so the decision can
      * be read apart from the Komet it starts.
      *
-     * @param komet  the Komet
-     * @param store  the folder it opens
-     * @param plan   the memory it is started with
-     * @param openAs who Komet opens as
+     * @param komet   the Komet
+     * @param store   the folder it opens
+     * @param plan    the memory it is started with
+     * @param openAs  who Komet opens as
+     * @param purpose what the Komet is started for, when the command says
      */
-    record Launch(KometInstallation komet, KnowledgeBase store, HeapSizing.Plan plan, OpenAs openAs) {
+    record Launch(KometInstallation komet, KnowledgeBase store, HeapSizing.Plan plan, OpenAs openAs,
+                  Optional<String> purpose) {
+
+        /**
+         * The variables the launch sets: those that size the memory, and what the Komet is started for,
+         * for a Komet whose launcher passes it on ({@link KometLauncher#takesPurpose}).
+         *
+         * @return the variables
+         */
+        Map<String, String> environment() {
+            return purposeKept() ? RunningKomets.with(plan.environment(), purpose.get()) : plan.environment();
+        }
+
+        /**
+         * Whether what the Komet is started for reaches its command line, where the list of the Komets
+         * that are running reads it.
+         *
+         * @return {@code true} when the command gave some words and the Komet's launcher passes them on
+         */
+        boolean purposeKept() {
+            return purpose.isPresent() && KometLauncher.takesPurpose(komet);
+        }
     }
 
     /** Opens a folder in a Komet, as the Open row does. */
     private static void open(List<String> words, PrintStream out, Context context) throws IOException {
         Launch launch = launch(words, context);
-        Path log = KometLauncher.launch(launch.komet(), launch.store(), launch.plan().environment(), launch.openAs(),
-                context.settings().logFolder());
+        KometLauncher.Started started = KometLauncher.start(launch.komet(), launch.store(), launch.environment(),
+                launch.openAs(), context.settings().logFolder());
         context.history().opened(KnowledgeBaseFamily.familyName(launch.store()));
         out.printf("Opening %s in Komet %s%s with %s%s%n", launch.store().name(), launch.komet().version(),
                 launch.komet().builtHere() ? ", which was " + KometInstallation.BUILT_HERE_LABEL + "," : "",
                 launch.plan().need().text(), launch.openAs().label().map(who -> ", as " + who).orElse(""));
-        out.printf("Komet's log: %s%n", log);
+        out.printf("Komet's log: %s%n", started.log());
+        // The process says which row of the Running list is this Komet, to whoever started it.
+        if (KometLauncher.startsAsKomet(launch.komet())) {
+            out.printf("Komet's process: %d%n", started.pid());
+        }
+        launch.purpose().ifPresent(purpose -> out.println(launch.purposeKept() ? "Started for: " + purpose
+                : "What it is started for is not kept for Komet " + launch.komet().version()
+                + ", so the list of the Komets that are running shows none."));
     }
 
     /**
@@ -350,10 +388,11 @@ final class WindowCommands {
      * @throws IllegalStateException when the launch is refused
      */
     static Launch launch(List<String> words, Context context) throws IOException {
-        Given given = Given.of(words, "komet", "assistant", "memory");
+        Given given = Given.of(words, "komet", "assistant", "memory", "for");
         if (given.plain().size() != 1) {
             throw new IllegalArgumentException(Command.OPEN.usage());
         }
+        Optional<String> purpose = given.value("for").flatMap(RunningKomets::purpose);
         KnowledgeBase store = folder(context, given.plain().getFirst());
         String shown = store.name();
         if (!store.kind().opensInKomet()) {
@@ -378,15 +417,15 @@ final class WindowCommands {
                 HeapSizing.override(context.heapStores(), store), komet, machine);
         Optional<HeapSizing.Question> question = HeapSizing.question(store, komet, plan);
         if (question.isEmpty()) {
-            return new Launch(komet, store, plan, openAs);
+            return new Launch(komet, store, plan, openAs, purpose);
         }
         HeapSizing.Question asked = question.get();
         Optional<Memory> answer = given.value("memory").map(Memory::of);
         if (answer.filter(Memory.FULL::equals).isPresent() && asked.full().isPresent()) {
-            return new Launch(komet, store, plan, openAs);
+            return new Launch(komet, store, plan, openAs, purpose);
         }
         if (answer.filter(Memory.LESS::equals).isPresent() && asked.reduced().isPresent()) {
-            return new Launch(komet, store, plan.with(asked.reduced().get()), openAs);
+            return new Launch(komet, store, plan.with(asked.reduced().get()), openAs, purpose);
         }
         List<String> ways = new ArrayList<>();
         asked.full().ifPresent(need -> ways.add("memory=full opens it with " + HeapSizing.gb(need.total()) + " all the same"));
@@ -542,6 +581,18 @@ final class WindowCommands {
         out.printf("Installed %s: %s%n", installed.label(), installed.executable());
         out.printf("A knowledge base opens in it only when it is chosen: in the window's Open row, or with open <folder> komet=%s%n",
                 installed.version());
+    }
+
+    /**
+     * Lists the Komets that are running, as the window's Running list does: made from the computer's list of
+     * processes, so it shows a Komet whoever started it.
+     */
+    private static void running(List<String> words, PrintStream out, Context context) throws IOException {
+        if (!words.isEmpty()) {
+            throw new IllegalArgumentException(Command.RUNNING.usage() + " takes no other word.");
+        }
+        RunningKomets.lines(RunningKomets.current(context.komets()), context.settings().solor(), ZoneId.systemDefault())
+                .forEach(out::println);
     }
 
     /**

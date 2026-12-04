@@ -28,7 +28,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * The window's actions on the command line (KEC, 2026-12-03, decision 25 of {@code dev-ike-dashboard};
  * IKE-Network/ike-issues#1422): copy, open, trash and komet-trash do what the window does, refuse what it
- * refuses, and where the window asks a question, refuse with the word that answers it.
+ * refuses, and where the window asks a question, refuse with the word that answers it. The command
+ * {@code running} lists the Komets that are running, and {@code open} takes what a Komet is started for
+ * (addition 3 of the same decision; IKE-Network/ike-issues#1425).
  */
 class WindowCommandsTest {
 
@@ -232,21 +234,74 @@ class WindowCommandsTest {
         KometInstallation komet = released("26.1125.228");
         Path started = dir.resolve("started.txt");
         Files.writeString(komet.executable(), "#!/bin/sh\n# -Xmx${KOMET_MAX_HEAP:-42g} $KOMET_JAVA_OPTS\n"
-                + "{ echo \"$@\"; echo \"heap=$KOMET_MAX_HEAP\"; echo \"author=$GIT_AUTHOR_NAME\"; } > '" + started + ".part'\n"
+                + "{ echo \"$@\"; echo \"heap=$KOMET_MAX_HEAP\"; echo \"author=$GIT_AUTHOR_NAME\";"
+                + " echo \"options=$KOMET_JAVA_OPTS\"; echo \"process=$$\"; } > '" + started + ".part'\n"
                 + "mv '" + started + ".part' '" + started + "'\n");
         WindowCommands.Context context = context(IDLE);
 
-        assertThat(WindowCommands.run("open", List.of("pizza-kb"), out, context)).isTrue();
+        assertThat(WindowCommands.run("open", List.of("pizza-kb", "for=a trial of #1425"), out, context)).isTrue();
 
         for (int waited = 0; !Files.exists(started) && waited < 200; waited++) {
             Thread.sleep(50);
         }
         assertThat(started).as("Komet was started, as a process of its own").exists();
-        assertThat(Files.readAllLines(started)).containsExactly("--kb=" + store + " --user=Test Person", "heap=8g",
-                "author=Test Person");
-        assertThat(said()).startsWith("Opening pizza-kb in Komet 26.1125.228 with 8 GB heap, 1 GB cache,"
-                + " as Test Person, assisted by Test Assistant").contains("Komet's log: " + dir.resolve("logs"));
+        List<String> lines = Files.readAllLines(started);
+        assertThat(lines.subList(0, 4)).containsExactly("--kb=" + store + " --user=Test Person", "heap=8g",
+                "author=Test Person", "options=-Drocks.blockCache.bytes=1073741824 -Dike.started.for=a+trial+of+%231425");
+        String said = said();
+        assertThat(said).startsWith("Opening pizza-kb in Komet 26.1125.228 with 8 GB heap, 1 GB cache,"
+                + " as Test Person, assisted by Test Assistant").contains("Komet's log: " + dir.resolve("logs"))
+                .as("the process that was started, which is Komet's own").contains("Komet's " + lines.get(4).replace("=", ": "))
+                .endsWith("Started for: a trial of #1425");
         assertThat(context.history().lastOpened("pizza-kb")).as("the window shows when it was last opened").isPresent();
+    }
+
+    @Test
+    void whatAKometIsStartedForIsGivenOnceAndRefusedWhenItIsNoFewWords() throws Exception {
+        store("pizza-kb");
+        KometInstallation komet = released("26.1125.228");
+        WindowCommands.Context context = context(IDLE);
+
+        WindowCommands.Launch plain = WindowCommands.launch(List.of("pizza-kb"), context);
+        WindowCommands.Launch told = WindowCommands.launch(List.of("pizza-kb", "for=  the Running   list "), context);
+
+        assertThat(plain.purpose()).isEmpty();
+        assertThat(plain.environment()).as("a launch that says nothing adds nothing").isEqualTo(plain.plan().environment());
+        assertThat(told.purpose()).contains("the Running list");
+        assertThat(WindowCommands.launch(List.of("pizza-kb", "for="), context).purpose()).isEmpty();
+        assertThatThrownBy(() -> WindowCommands.launch(List.of("pizza-kb", "for=" + "word ".repeat(20)), context))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageStartingWith("for= takes a few words, 80 characters at most.");
+        if (OperatingSystem.current() == OperatingSystem.WINDOWS) {
+            assertThat(told.purposeKept()).as("Windows gives no command line of another process to read them from").isFalse();
+            assertThat(told.environment()).isEqualTo(told.plan().environment());
+        } else {
+            assertThat(told.purposeKept()).isTrue();
+            assertThat(told.environment().get(HeapSizing.JAVA_OPTS_VARIABLE)).endsWith(" -Dike.started.for=the+Running+list");
+            // A launcher that takes no options from a launch: the words cannot reach Komet's command line.
+            Files.writeString(komet.executable(), "#!/bin/sh\n# -Xmx${KOMET_MAX_HEAP:-42g}\n");
+            WindowCommands.Launch old = WindowCommands.launch(List.of("pizza-kb", "for=the Running list"), context);
+            assertThat(old.purposeKept()).isFalse();
+            assertThat(old.environment()).isEqualTo(old.plan().environment());
+        }
+    }
+
+    @Test
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = "Windows gives no command line of another process")
+    void runningListsAKometWithItsFolderItsProcessItsDriverPortAndWhatItWasStartedFor() throws Exception {
+        Path store = store("pizza-trial");
+
+        try (RunningKometsTest.Stand stand = RunningKometsTest.Stand.start(dir, store, 47991, "the command running")) {
+            assertThat(WindowCommands.run("running", List.of(), out, context(IDLE))).isTrue();
+
+            List<String> lines = said().lines().toList();
+            assertThat(lines.getFirst()).matches("1 Komet is running|\\d+ Komets are running");
+            assertThat(lines).filteredOn(line -> line.contains("process " + stand.process().pid() + " ")).singleElement().asString()
+                    .startsWith("pizza-trial  a Komet that is not installed (" + RunningKometsTest.Stand.java() + ")  started ")
+                    .contains("  0.1 GB heap, 1 GB cache  process " + stand.process().pid() + "  ")
+                    .endsWith("  driver port 47991  for: the command running");
+        }
+        assertThatThrownBy(() -> WindowCommands.run("running", List.of("pizza-trial"), out, context(IDLE)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("running takes no other word.");
     }
 
     @Test
@@ -342,7 +397,7 @@ class WindowCommandsTest {
         assertThat(given.value("komet")).contains("26.1");
         assertThat(given.value("memory")).contains("less");
         assertThat(given.value("assistant")).isEmpty();
-        assertThat(WindowCommands.WORDS).isEqualTo("copy, open, trash, komet-trash, komet-install-folder");
+        assertThat(WindowCommands.WORDS).isEqualTo("copy, open, trash, komet-trash, komet-install-folder, running");
     }
 
     private Path solor() {

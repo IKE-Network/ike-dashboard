@@ -131,6 +131,11 @@ public final class DashboardView extends BorderPane {
     private static final String ATTENTION = "-fx-text-fill: #b35900;";
     private static final String PROBLEM = "-fx-text-fill: #c62828;";
     private static final int TABLE_ROWS = 8;
+    /** The most rows the Running list shows before it scrolls: seldom are more than a few Komets running. */
+    private static final int RUNNING_ROWS = 5;
+
+    /** The id of the table of the Komets that are running. */
+    static final String RUNNING_ID = "running-komets";
 
     private final ObservableList<KnowledgeBaseFamily> listings = FXCollections.observableArrayList();
     private final FilteredList<KnowledgeBaseFamily> shown = new FilteredList<>(listings);
@@ -217,7 +222,16 @@ public final class DashboardView extends BorderPane {
     private final ListView<KometInstallation> kometList = new ListView<>();
     private final VBox kometDetail = new VBox(10);
     private final HBox kometBanner = new HBox(8);
-    private SplitPane kometsView;
+    private Node kometsView;
+    /**
+     * The Komets that are running, above the Komets installed (KEC, 2026-12-03, addition 3 of decision 25;
+     * IKE-Network/ike-issues#1425): each with its folder, its version, when it started, its memory, its
+     * process, its driver port when it has one, and what it was started for.
+     */
+    private List<RunningKomets.Row> running = List.of();
+    private final TableView<RunningKomets.Row> runningTable = new TableView<>();
+    private final VBox runningBox = new VBox(4);
+    private final TitledPane runningPane = new TitledPane("Running (0)", runningBox);
     private Map<String, KometNotes> kometNotes = Map.of();
     private Consumer<java.net.URI> onOpenLink = uri -> { };
     private boolean showingKomets;
@@ -410,7 +424,7 @@ public final class DashboardView extends BorderPane {
         noticesBox.setPadding(new Insets(16, 24, 20, 24));
         noticesView.setFitToWidth(true);
         noticesView.setStyle("-fx-background-color: transparent; -fx-background-insets: 0;");
-        kometsView = kometSplit();
+        kometsView = kometsPane();
         setCenter(noticesView);
 
         message.setMaxWidth(Double.MAX_VALUE);
@@ -575,6 +589,17 @@ public final class DashboardView extends BorderPane {
     public void setKomets(List<KometInstallation> installations) {
         komets = List.copyOf(installations);
         kometChanged();
+    }
+
+    /**
+     * Shows the Komets that are running on this computer, on the Komet tab above the Komets installed.
+     *
+     * @param rows the Komets, the one that started first at the head ({@link RunningKomets#current})
+     */
+    void setRunning(List<RunningKomets.Row> rows) {
+        running = List.copyOf(rows);
+        showRunning();
+        kometList.refresh();                             // a Komet in the list is marked while it runs
     }
 
     /**
@@ -1284,7 +1309,91 @@ public final class DashboardView extends BorderPane {
         }
     }
 
-    /** The Komet tab: the installed Komets as a list, as the knowledge bases are, and the chosen one's detail. */
+    /** The Komet tab: the Komets that are running, across the window, above the Komets installed. */
+    private Node kometsPane() {
+        runningTable.setId(RUNNING_ID);
+        runningTable.getColumns().addAll(List.of(
+                runningColumn("Folder", 180, this::runningFolder),
+                runningColumn("Komet", 244, RunningKomets.Row::versionText),
+                runningColumn("Started", 124, row -> row.startedText(ZoneId.systemDefault())),
+                runningColumn("Memory", 150, RunningKomets.Row::memoryText),
+                runningColumn("Process", 70, row -> Long.toString(row.pid())),
+                runningColumn("Driver port", 84, row -> row.driverPort().map(String::valueOf).orElse("")),
+                runningColumn("Started for", 200, row -> row.purpose().orElse(""))));
+        // A time or a number cut short says nothing; the folder and the words give way first.
+        runningTable.getColumns().get(2).setMinWidth(122);
+        runningTable.getColumns().get(4).setMinWidth(60);
+        runningTable.getColumns().get(5).setMinWidth(78);
+        runningTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_ALL_COLUMNS);
+        runningTable.setFixedCellSize(24);
+        runningTable.setRowFactory(view -> {
+            TableRow<RunningKomets.Row> row = new TableRow<>();
+            row.itemProperty().addListener((observable, was, now) -> row.setContextMenu(now == null ? null : runningMenu(now)));
+            return row;
+        });
+        runningPane.setAnimated(false);
+        VBox above = new VBox(runningPane);
+        above.setPadding(new Insets(0, 8, 6, 8));
+        BorderPane pane = new BorderPane(kometSplit());
+        pane.setTop(above);
+        showRunning();
+        return pane;
+    }
+
+    private static TableColumn<RunningKomets.Row, String> runningColumn(String title, double width,
+                                                                        Function<RunningKomets.Row, String> value) {
+        TableColumn<RunningKomets.Row, String> column = new TableColumn<>(title);
+        column.setCellValueFactory(cell -> new ReadOnlyObjectWrapper<>(value.apply(cell.getValue())));
+        column.setPrefWidth(width);
+        column.setSortable(false);                       // the list stays in the order the Komets started
+        return column;
+    }
+
+    /** Fills the Running list again: a line that says none is running, or the table and what it lists. */
+    private void showRunning() {
+        runningPane.setText("Running (" + running.size() + ")");
+        if (running.isEmpty()) {
+            runningBox.getChildren().setAll(muted(RunningKomets.heading(0) + "."));
+            return;
+        }
+        runningTable.getItems().setAll(running);
+        runningTable.setPrefHeight(28 + 24 * Math.min(running.size(), RUNNING_ROWS) + 4);
+        runningBox.getChildren().setAll(runningTable,
+                muted("Every Komet that is running on this computer is listed, whoever started it."));
+    }
+
+    /**
+     * The folder a running Komet has open, as the window names it: by its name when it is one of the folders
+     * the window lists, by its path anywhere else.
+     */
+    private String runningFolder(RunningKomets.Row row) {
+        return row.folder().map(folder -> {
+            Path path = folder.toAbsolutePath().normalize();
+            return java.util.stream.Stream.concat(families.stream().flatMap(family -> family.members().stream()), unmanaged.stream())
+                    .filter(listed -> listed.path().toAbsolutePath().normalize().equals(path))
+                    .map(KnowledgeBase::name).findFirst().orElseGet(() -> shownFolder(path));
+        }).orElse(RunningKomets.NO_FOLDER);
+    }
+
+    /** What can be done with a row of the Running list: its folder shown, and the row copied as the command prints it. */
+    private ContextMenu runningMenu(RunningKomets.Row row) {
+        MenuItem copy = new MenuItem("Copy");
+        copy.setOnAction(event -> {
+            ClipboardContent content = new ClipboardContent();
+            content.putString(row.line(runningFolder(row), ZoneId.systemDefault()));
+            Clipboard.getSystemClipboard().setContent(content);
+        });
+        ContextMenu menu = new ContextMenu();
+        row.folder().ifPresent(folder -> {
+            MenuItem reveal = new MenuItem("Show the folder in " + Finder.name());
+            reveal.setOnAction(event -> onReveal.accept(folder));
+            menu.getItems().add(reveal);
+        });
+        menu.getItems().add(copy);
+        return menu;
+    }
+
+    /** The installed Komets as a list, as the knowledge bases are, and the chosen one's detail. */
     private SplitPane kometSplit() {
         kometList.setId("komet-list");
         kometList.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
@@ -1329,6 +1438,7 @@ public final class DashboardView extends BorderPane {
 
     /** Fills the Komet list again, keeping what was chosen, the newest when nothing was. */
     private void showKometsPane() {
+        runningTable.refresh();                          // a folder's name may have changed with the folders listed
         List<String> chosen = kometList.getSelectionModel().getSelectedItems().stream().map(KometInstallation::version).toList();
         kometList.getItems().setAll(komets);
         newerKomet().ifPresentOrElse(release -> {

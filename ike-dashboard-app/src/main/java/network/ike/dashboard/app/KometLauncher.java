@@ -269,6 +269,48 @@ public final class KometLauncher {
     }
 
     /**
+     * Whether a launch can give a Komet what it is started for, so the list of the Komets that are running
+     * shows it ({@link RunningKomets}): a jlink image whose {@code bin/launchKomet} takes
+     * {@value HeapSizing#JAVA_OPTS_VARIABLE}. Windows' {@code launchKomet.bat} takes the variable too, and
+     * is left out: Windows gives no command line of another process, so nothing could read the words again.
+     *
+     * @param komet the Komet
+     * @return {@code true} when the words reach Komet's command line
+     */
+    static boolean takesPurpose(KometInstallation komet) {
+        Path launcher = komet.executable();
+        if (!launcher.getFileName().toString().equals("launchKomet") || !Files.isRegularFile(launcher)) {
+            return false;
+        }
+        try {
+            return Files.readString(launcher).contains(HeapSizing.JAVA_OPTS_VARIABLE);
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Whether the process a launch starts is Komet itself. {@code bin/launchKomet} ends by replacing itself
+     * with Komet, and an application bundle's launcher is Komet. Windows' {@code launchKomet.bat} stays,
+     * and Komet is a process it starts.
+     *
+     * @param komet the Komet
+     * @return {@code true} when the process a launch starts is the one Komet runs in
+     */
+    static boolean startsAsKomet(KometInstallation komet) {
+        return !windowsLauncher(komet.executable());
+    }
+
+    /**
+     * A Komet that was started.
+     *
+     * @param log the log file the process writes to
+     * @param pid the process the launch started: Komet's own where {@link #startsAsKomet} holds
+     */
+    public record Started(Path log, long pid) {
+    }
+
+    /**
      * Starts the Komet.
      *
      * @param komet         the Komet to start
@@ -281,13 +323,28 @@ public final class KometLauncher {
      */
     public static Path launch(KometInstallation komet, KnowledgeBase knowledgeBase, Map<String, String> environment,
                               OpenAs openAs, Path logFolder) throws IOException {
+        return start(komet, knowledgeBase, environment, openAs, logFolder).log();
+    }
+
+    /**
+     * Starts the Komet, and says which process was started.
+     *
+     * @param komet         the Komet to start
+     * @param knowledgeBase the knowledge base to open
+     * @param environment   the variables sizing its heap ({@link HeapSizing.Plan#environment})
+     * @param openAs        who Komet is opened as: the folder's choice ({@link OpenAsChoices#openAs})
+     * @param logFolder     where its log goes
+     * @return the log file the process writes to, and the process
+     * @throws IOException if the process cannot be started
+     */
+    public static Started start(KometInstallation komet, KnowledgeBase knowledgeBase, Map<String, String> environment,
+                                OpenAs openAs, Path logFolder) throws IOException {
         Files.createDirectories(logFolder);
         Path log = logFolder.resolve("komet-" + knowledgeBase.name() + "-" + LocalDateTime.now().format(STAMP) + ".log");
         ProcessBuilder builder = new ProcessBuilder(openedAs(komet, command(komet, knowledgeBase), openAs))
                 .redirectErrorStream(true)
                 .redirectOutput(log.toFile());
         builder.environment().putAll(launcherEnvironment(komet, environment, openAs));
-        builder.start();
-        return log;
+        return new Started(log, builder.start().pid());
     }
 }
