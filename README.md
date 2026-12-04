@@ -64,7 +64,9 @@ From then on it updates itself (see [Self-update](#self-update)). The links neve
   first, each with one action, and Show for a card about one knowledge base
   (`IKE-Network/ike-issues#1357`). *Komet*, between them, lists every installed Komet with where it is and what it is used for, and
   moves old ones to the Trash, one at a time or all the older ones together; it refuses a running Komet and names
-  any knowledge base no remaining Komet could open (`IKE-Network/ike-issues#1363`). Each knowledge base opens in the
+  any knowledge base no remaining Komet could open (`IKE-Network/ike-issues#1363`). Above that list, *Running*
+  lists every Komet running on the computer, whoever started it, and is read again every five seconds
+  (`IKE-Network/ike-issues#1425`). Each knowledge base opens in the
   Komet chosen beside its Open button: *Latest Komet*, which follows each new install, or one installed version,
   pinned until changed and kept in the `kometPins` preferences (`IKE-Network/ike-issues#1365`).
   A dialog names the copy it acts on by its folder (`solor-gudid-kb in ~/Solor`), since a knowledge base can
@@ -160,16 +162,18 @@ application:
 "$HOME/Applications/IKE Dashboard.app/Contents/MacOS/ike-dashboard" komets
 ```
 
-A command that is refused ends with status 1 and its reason in one line. Five commands do what the window
+A command that is refused ends with status 1 and its reason in one line. Six commands do what the window
 does, with the window's refusals (`WindowCommands`):
 
 ```bash
 ike-dashboard copy  pizza-kb pizza-trial      # Copy to a new folder…
 ike-dashboard open  pizza-trial               # Open, in the Komet the knowledge base is set to
 ike-dashboard open  pizza-trial komet=26.1203.1802 assistant=no
+ike-dashboard open  pizza-trial for="the new reading view"
 ike-dashboard trash pizza-trial               # Move to Trash…
 ike-dashboard komet-trash 26.1016.346         # the Komet tab's Move to Trash…
 ike-dashboard komet-install-folder ~/ike-dev/ike-komet-wsr   # Install from a folder…
+ike-dashboard running                         # the Komet tab's Running list
 ```
 
 - A folder is one in the knowledge-base folder (`~/Solor`), by its name or its path. A command acts on
@@ -183,6 +187,24 @@ ike-dashboard komet-install-folder ~/ike-dev/ike-komet-wsr   # Install from a fo
   `unopenable=accept` for a Komet that is the only one to open some knowledge base.
 - `open` refuses a folder that a Komet has open. The window leaves that to Komet, which says so in a
   dialog of its own; a command has nobody to read one.
+- `open` replies with Komet's log and, except on Windows, Komet's process, the one `running` lists.
+- `for=` names what the Komet is started for, in a few words, 80 characters at most
+  (`IKE-Network/ike-issues#1425`). `open` gives them to Komet as the system property `ike.started.for`
+  and keeps them in no file. `running` and the window's Running list read them from the Komet's command
+  line.
+- `running` lists the Komets running on this computer, whoever started them, the earliest first. Its
+  first line is how many there are. Each line after it is one Komet: the folder it has open, its version,
+  when it started, the memory it claims, its process, its driver port when it was given one, and what it
+  was started for.
+
+  ```
+  1 Komet is running
+  pizza-trial  Komet 26.1203.1802  started 2026-12-04 07:15  8 GB heap, 1 GB cache  process 4711  for: the new reading view
+  ```
+
+  The rows are made from the computer's list of processes, with no change to Komet. On Windows the JDK
+  gives no command line of another process, so a Komet that the dashboard installed is not listed there,
+  and the words after `for=` are not kept.
 
 ### A Komet built on this computer
 
