@@ -40,6 +40,7 @@ class DashboardPreferencesTest {
                 Map.entry(DashboardPreferences.Key.LOG_FOLDER, "logFolder"),
                 Map.entry(DashboardPreferences.Key.COLLECTIONS, "collections"),
                 Map.entry(DashboardPreferences.Key.PROJECTS, "projects"),
+                Map.entry(DashboardPreferences.Key.DEVELOPER_OPTIONS, "developerOptions"),
                 Map.entry(DashboardPreferences.Key.SERVICE_FOLDER, "serviceFolder"),
                 Map.entry(DashboardPreferences.Key.SERVICE_JAR, "serviceJar"),
                 Map.entry(DashboardPreferences.Key.SERVICE_JDK, "serviceJdk"),

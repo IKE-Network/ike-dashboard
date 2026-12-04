@@ -111,7 +111,7 @@ class DashboardViewRunningTest {
                 List.of("~/scratch/pizza-elsewhere", "not installed", FROM_A_BUILD.startedText(here), "16 GB heap", "50001", "", ""));
         assertThat(words.get(30, TimeUnit.SECONDS))
                 .contains("Every Komet that is running on this computer is listed, whoever started it.");
-        assertThat(menu.get(30, TimeUnit.SECONDS)).containsExactly("Show the folder in " + Finder.name(), "Copy");
+        assertThat(menu.get(30, TimeUnit.SECONDS)).containsExactly("Show the folder in " + Finder.name(), "Copy", "Quit…");
         assertThat(marks.get(30, TimeUnit.SECONDS)).as("the Komets installed are still listed below")
                 .contains("Komet 26.1203.1802", "Komet 26.1125.228");
     }
@@ -151,6 +151,117 @@ class DashboardViewRunningTest {
         assertThat(withOne.get(30, TimeUnit.SECONDS)).isEqualTo("Running (1): 1");
         assertThat(afterItQuit.get(30, TimeUnit.SECONDS)).containsExactly("Running (0)", "No Komet is running.");
         assertThat(tableGone.get(30, TimeUnit.SECONDS)).isTrue();
+    }
+
+    @Test
+    void aDriverPortThatNothingAnswersOnSaysSoAndQuitAsksFirstWithWhatAQuitKeeps() throws Exception {
+        CompletableFuture<List<String>> ports = new CompletableFuture<>();
+        CompletableFuture<List<String>> asked = new CompletableFuture<>();
+        CompletableFuture<List<String>> askedOfAPlainKomet = new CompletableFuture<>();
+        CompletableFuture<javafx.scene.image.WritableImage> drawn = new CompletableFuture<>();
+        ZoneId here = ZoneId.systemDefault();
+        Platform.runLater(() -> {
+            try {
+                DashboardView view = new DashboardView();
+                view.setKomets(List.of(BUILT_HERE, LATEST));
+                new Scene(view, 1080, 640);
+                view.showKomets();
+                // A Komet that has no UI driver ignores the port it was given: nothing answers on 47790.
+                view.setRunning(List.of(PLAIN, TRIAL), java.util.Set.of(47790));
+                view.applyCss();
+                view.layout();
+                TableView<RunningKomets.Row> table = table(view);
+                ports.complete(table.getItems().stream().map(row -> String.valueOf(table.getColumns().get(5).getCellData(row))).toList());
+                javafx.scene.control.Alert quit = DashboardView.quitDialog(TRIAL, "pizza-trial", here);
+                javafx.scene.control.Button cancel = (javafx.scene.control.Button) quit.getDialogPane()
+                        .lookupButton(javafx.scene.control.ButtonType.CANCEL);
+                quit.getDialogPane().applyCss();
+                quit.getDialogPane().layout();
+                List<String> words = new java.util.ArrayList<>(List.of(quit.getTitle()));
+                words.addAll(Words.of(quit.getDialogPane()));
+                words.add(quit.getButtonTypes().stream().map(javafx.scene.control.ButtonType::getText).toList().toString());
+                words.add("Return cancels: " + cancel.isDefaultButton());
+                asked.complete(words);
+                List<String> plain = new java.util.ArrayList<>(Words.of(DashboardView.quitDialog(PLAIN, "pizza-kb", here).getDialogPane()));
+                plain.add(DashboardView.quitText(PLAIN, here));
+                askedOfAPlainKomet.complete(plain);
+                drawn.complete(quit.getDialogPane().getScene().snapshot(null));
+            } catch (RuntimeException | AssertionError e) {
+                for (CompletableFuture<?> future : List.of(ports, asked, askedOfAPlainKomet, drawn)) {
+                    future.completeExceptionally(e);
+                }
+            }
+        });
+
+        write(drawn.get(30, TimeUnit.SECONDS), Path.of("target", "dashboard-quit-question.png"));
+        assertThat(ports.get(30, TimeUnit.SECONDS)).containsExactly("", "47790, no answer");
+        assertThat(asked.get(30, TimeUnit.SECONDS)).contains("Quit Komet",
+                "Quit Komet 26.1203.1802 on pizza-trial, process 47123?",
+                "It started " + TRIAL.startedText(here) + ". It was started for: trial of the Running list.\n\n"
+                        + KometQuit.whatAQuitDoes(),
+                "[Cancel, Quit]", "Return cancels: true");
+        assertThat(askedOfAPlainKomet.get(30, TimeUnit.SECONDS)).contains(
+                "Quit Komet 26.1125.228 on pizza-kb, process 40585?",
+                "It started " + PLAIN.startedText(here) + ". It was started with no words for what it is for, so it may be a"
+                        + " person's own.\n\n" + KometQuit.whatAQuitDoes());
+    }
+
+    @Test
+    void developerOptionsOfferTheUiDriverInTheOpenRow() throws Exception {
+        CompletableFuture<java.util.Map<String, Object>> seen = new CompletableFuture<>();
+        Platform.runLater(() -> {
+            try {
+                java.util.Map<String, Object> steps = new java.util.LinkedHashMap<>();
+                List<Boolean> set = new java.util.ArrayList<>();
+                DashboardView view = new DashboardView();
+                view.setOnDeveloperOptions(set::add);
+                view.setKomets(List.of(LATEST));
+                view.setFamilies(List.of(new KnowledgeBaseFamily("pizza-kb", List.of(store("pizza-kb")))));
+                Scene scene = new Scene(view, 1080, 640);
+                view.select("pizza-kb");
+                view.applyCss();
+                view.layout();
+                steps.put("offered before", view.lookup("#" + DashboardView.WITH_DRIVER_ID) != null);
+                steps.put("with the driver before", view.withDriver());
+
+                view.showKomets();
+                view.applyCss();
+                view.layout();
+                javafx.scene.control.CheckBox developer = (javafx.scene.control.CheckBox) view.lookup("#developer-options");
+                steps.put("the setting", developer.getText() + " selected=" + developer.isSelected());
+                developer.fire();
+                steps.put("the setting is passed on", List.copyOf(set));
+
+                view.setDeveloperOptions(true);
+                view.select("pizza-kb");
+                view.applyCss();
+                view.layout();
+                javafx.scene.control.CheckBox driver = (javafx.scene.control.CheckBox) view.lookup("#" + DashboardView.WITH_DRIVER_ID);
+                steps.put("offered with developer options", driver == null ? "not offered" : driver.getText() + " selected=" + driver.isSelected());
+                steps.put("with the driver before it is ticked", view.withDriver());
+                driver.fire();
+                steps.put("with the driver once ticked", view.withDriver());
+                steps.put("drawn", scene.snapshot(null));
+
+                view.setDeveloperOptions(false);
+                view.applyCss();
+                view.layout();
+                steps.put("offered after", view.lookup("#" + DashboardView.WITH_DRIVER_ID) != null);
+                steps.put("with the driver after", view.withDriver());
+                seen.complete(steps);
+            } catch (RuntimeException | AssertionError e) {
+                seen.completeExceptionally(e);
+            }
+        });
+
+        java.util.Map<String, Object> steps = seen.get(30, TimeUnit.SECONDS);
+        write((javafx.scene.image.WritableImage) steps.remove("drawn"), Path.of("target", "dashboard-open-with-driver.png"));
+        assertThat(steps).containsExactly(
+                Map.entry("offered before", false), Map.entry("with the driver before", false),
+                Map.entry("the setting", "Developer options selected=false"), Map.entry("the setting is passed on", List.of(true)),
+                Map.entry("offered with developer options", "with the UI driver selected=false"),
+                Map.entry("with the driver before it is ticked", false), Map.entry("with the driver once ticked", true),
+                Map.entry("offered after", false), Map.entry("with the driver after", false));
     }
 
     /** The Running section's title, then the words in it. */

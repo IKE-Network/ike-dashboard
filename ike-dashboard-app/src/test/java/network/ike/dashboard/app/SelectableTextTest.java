@@ -162,7 +162,7 @@ class SelectableTextTest {
         CompletableFuture<WritableImage> drawn = new CompletableFuture<>();
         Platform.runLater(() -> {
             try {
-                javafx.scene.control.Dialog<String> dialog = DashboardView.copyDialog(demo);
+                javafx.scene.control.Dialog<DashboardView.CopyRequest> dialog = DashboardView.copyDialog(demo);
                 DialogPane pane = dialog.getDialogPane();
                 Scene scene = pane.getScene();
                 pane.applyCss();

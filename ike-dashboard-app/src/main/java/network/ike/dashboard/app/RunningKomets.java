@@ -164,13 +164,26 @@ final class RunningKomets {
          * @return the line
          */
         String line(String folder, ZoneId zone) {
+            return line(folder, zone, port -> true);
+        }
+
+        /**
+         * The row as one line of the command {@code running}, which says of a driver port whether something
+         * answers on it: a Komet that has no UI driver ignores the port it was given ({@link DriverPort}).
+         *
+         * @param folder        the folder as a person reads it ({@link #folderText})
+         * @param zone          the time zone the person reads the start in
+         * @param driverAnswers whether something answers on a port
+         * @return the line
+         */
+        String line(String folder, ZoneId zone, java.util.function.IntPredicate driverAnswers) {
             List<String> parts = new ArrayList<>();
             parts.add(folder);
             parts.add(kometText() + (komet.isEmpty() ? program.map(path -> " (" + path + ")").orElse("") : ""));
             started.ifPresent(when -> parts.add("started " + startedText(zone)));
             parts.add(memoryText());
             parts.add("process " + pid());
-            driverPort.ifPresent(port -> parts.add("driver port " + port));
+            driverPort.ifPresent(port -> parts.add("driver port " + DriverPort.shown(port, driverAnswers.test(port))));
             purpose.ifPresent(words -> parts.add("for: " + words));
             return String.join("  ", parts);
         }
@@ -237,9 +250,22 @@ final class RunningKomets {
      * @return the lines
      */
     static List<String> lines(List<Row> rows, Path solor, ZoneId zone) {
+        return lines(rows, solor, zone, port -> true);
+    }
+
+    /**
+     * What the command {@code running} prints, with whether something answers on each driver port.
+     *
+     * @param rows          the Komets
+     * @param solor         the knowledge-base folder
+     * @param zone          the time zone the person reads the starts in
+     * @param driverAnswers whether something answers on a port ({@link DriverPort#answers})
+     * @return the lines
+     */
+    static List<String> lines(List<Row> rows, Path solor, ZoneId zone, java.util.function.IntPredicate driverAnswers) {
         List<String> lines = new ArrayList<>();
         lines.add(heading(rows.size()));
-        rows.forEach(row -> lines.add(row.line(row.folderText(solor), zone)));
+        rows.forEach(row -> lines.add(row.line(row.folderText(solor), zone, driverAnswers)));
         return lines;
     }
 
@@ -299,8 +325,19 @@ final class RunningKomets {
      * @return the variables, with the option at the end of {@value HeapSizing#JAVA_OPTS_VARIABLE}
      */
     static Map<String, String> with(Map<String, String> environment, String words) {
+        return withOption(environment, option(words));
+    }
+
+    /**
+     * The variables of a launch, with one more option for Komet's command line.
+     *
+     * @param environment the variables of the launch
+     * @param option      the option, one word with no space in it
+     * @return the variables, with the option at the end of {@value HeapSizing#JAVA_OPTS_VARIABLE}
+     */
+    static Map<String, String> withOption(Map<String, String> environment, String option) {
         Map<String, String> variables = new LinkedHashMap<>(environment);
-        variables.merge(HeapSizing.JAVA_OPTS_VARIABLE, option(words), (options, option) -> options + " " + option);
+        variables.merge(HeapSizing.JAVA_OPTS_VARIABLE, option, (options, added) -> options + " " + added);
         return variables;
     }
 }

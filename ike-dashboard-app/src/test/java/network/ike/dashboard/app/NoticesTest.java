@@ -345,6 +345,44 @@ class NoticesTest {
                 });
     }
 
+    @Test
+    void oldTrialCopiesAreCountedInOneNoticeWithTheirSizeAndItsListOpensInsideIt() {
+        TrialCopy.Found recent = trial("pizza-recent", 5_000_000, TrialCopy.made("recent", NOW.minus(Duration.ofDays(3)), "Test Person", "pizza-kb"));
+        TrialCopy.Found old = trial("pizza-old", 2_000_000_000L, TrialCopy.made("old", NOW.minus(Duration.ofDays(15)), "Test Person", "pizza-kb"));
+        TrialCopy.Found older = trial("pizza-older", 500_000_000L, TrialCopy.marked("older", NOW.minus(Duration.ofDays(60)), "Test Person"));
+
+        List<Notice> three = Notices.compute(withTrialCopies(List.of(older, old, recent)), id -> false);
+        List<Notice> one = Notices.compute(withTrialCopies(List.of(old, recent)), id -> false);
+
+        assertThat(three).singleElement().satisfies(notice -> {
+            assertThat(notice.id()).as("the id names the copies, so a dismissal holds until another grows old")
+                    .isEqualTo("trial-copies:pizza-old,pizza-older");
+            assertThat(notice.urgency()).isEqualTo(Notice.Urgency.NEWS);
+            assertThat(notice.title()).isEqualTo("2 trial copies are older than two weeks");
+            assertThat(notice.detail()).isEqualTo("They take " + DashboardCommand.size(2_500_000_000L) + ". The list says what each is"
+                    + " for, and each can be moved to the " + Finder.trashName() + " from there.");
+            assertThat(notice.action()).contains(new NoticeAction.TrialCopies(List.of(older, old)));
+            assertThat(notice.action().orElseThrow().label()).isEqualTo("Show the list");
+        });
+        assertThat(one).singleElement().satisfies(notice -> {
+            assertThat(notice.title()).isEqualTo("1 trial copy is older than two weeks");
+            assertThat(notice.detail()).isEqualTo("It takes " + DashboardCommand.size(2_000_000_000L) + ". The list says what it is"
+                    + " for, and it can be moved to the " + Finder.trashName() + " from there.");
+        });
+        assertThat(Notices.compute(withTrialCopies(List.of(recent)), id -> false)).as("a recent trial copy is no notice").isEmpty();
+        assertThat(Notices.compute(withTrialCopies(List.of(older, old)), "trial-copies:pizza-old,pizza-older"::equals)).isEmpty();
+    }
+
+    private static TrialCopy.Found trial(String name, long bytes, TrialCopy.Note note) {
+        return new TrialCopy.Found(new KnowledgeBase(name, Path.of("/Solor", name), StoreKind.ROCKS, bytes, Optional.empty(), Map.of(),
+                NOW), note);
+    }
+
+    private static Notices.Inputs withTrialCopies(List<TrialCopy.Found> copies) {
+        return new Notices.Inputs(List.of(), List.of(), Map.of(), Optional.empty(), List.of(KOMET_1024), Optional.empty(),
+                Optional.empty(), Map.of(), Set.of(), Set.of(), Optional.empty(), copies, NOW);
+    }
+
     private static Notices.Inputs withDashboard(SelfUpdate.State state) {
         return new Notices.Inputs(List.of(), List.of(), Map.of(), Optional.of(new Notice.Freshness(NOW, true)),
                 List.of(KOMET_1024), Optional.empty(), Optional.empty(), Map.of(), Set.of(), Set.of(), Optional.of(state), NOW);

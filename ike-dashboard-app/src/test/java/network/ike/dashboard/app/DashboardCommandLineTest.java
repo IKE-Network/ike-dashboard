@@ -24,7 +24,7 @@ class DashboardCommandLineTest {
         String reason = written.toString(StandardCharsets.UTF_8).strip();
         assertThat(reason).as("the reason, with no stack trace").doesNotContain("\tat ").hasLineCount(1)
                 .startsWith("Unknown command no-such-command; use list, ")
-                .endsWith("copy, open, trash, komet-trash, komet-install-folder, running");
+                .endsWith("copy, open, trash, komet-trash, komet-install-folder, running, quit");
     }
 
     @Test
@@ -34,6 +34,6 @@ class DashboardCommandLineTest {
         int status = DashboardCommandLine.run(new String[] {"copy"}, new PrintStream(written, true, StandardCharsets.UTF_8));
 
         assertThat(status).isEqualTo(DashboardCommandLine.REFUSED);
-        assertThat(written.toString(StandardCharsets.UTF_8).strip()).isEqualTo("copy <folder> <new-name>");
+        assertThat(written.toString(StandardCharsets.UTF_8).strip()).isEqualTo("copy <folder> <new-name> [for=<a few words>] [by=person|assistant]");
     }
 }

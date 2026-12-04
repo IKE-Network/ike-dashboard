@@ -52,6 +52,8 @@ class StoreUpgradeTest {
         write(store.resolve("ephemeralChangeSets/Author ike-cs.zip"), "regenerated");
         write(store.resolve("notes/.git/HEAD"), "ref: refs/heads/main");
         write(store.resolve("notes/readme.md"), "a third repository");
+        TrialCopy.Note trial = TrialCopy.made("a trial of the upgrade", Instant.parse("2026-12-04T22:30:00Z"), "Test Person", "pizza-kb");
+        TrialCopy.write(store, trial);
         Path work = StoreUpgrade.workFolder(store);
         write(work.resolve("changeSets/src/main/resources/Author 20261106T000000PST ZZZ ike-cs.zip"), "the build's own");
         write(work.resolve("preferences/preferences.xml"), "the build's blank defaults");
@@ -66,6 +68,9 @@ class StoreUpgradeTest {
         assertThat(work.resolve("preferences/preferences.xml")).as("the person's session replaces the defaults").hasContent("my windows");
         assertThat(work.resolve("preferences/journals/journal_1/node.xml")).exists();
         assertThat(work.resolve("notes/readme.md")).as("any other repository moves whole").hasContent("a third repository");
+        assertThat(TrialCopy.read(work)).as("a trial copy stays one after an upgrade").contains(trial);
+        assertThat(store.resolve(TrialCopy.FILE)).doesNotExist();
+        assertThat(carried.merged()).contains(work.resolve(TrialCopy.FILE));
         assertThat(work.resolve("ephemeralChangeSets")).doesNotExist();
         assertThat(store.resolve("ephemeralChangeSets/Author ike-cs.zip")).as("regenerated, so left behind").exists();
         assertThat(store.resolve("rocks/CURRENT")).as("the old data stays").hasContent("old data");

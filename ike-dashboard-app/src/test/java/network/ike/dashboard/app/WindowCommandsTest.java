@@ -54,6 +54,12 @@ class WindowCommandsTest {
     private final PrintStream out = new PrintStream(printed, true, StandardCharsets.UTF_8);
     private final List<Path> trashed = new ArrayList<>();
 
+    /** How a test's Komets are asked to quit: no way to ask, until a test gives one. */
+    private KometQuit.Means quit = new KometQuit.Means(Optional.empty(), java.time.Duration.ofSeconds(1));
+
+    /** How long a test's Komet is waited for, until its UI driver answers. */
+    private java.time.Duration driverWait = java.time.Duration.ofSeconds(1);
+
     @AfterAll
     static void removeTestNode() throws Exception {
         TEST_NODE.removeNode();
@@ -85,7 +91,7 @@ class WindowCommandsTest {
         }
         assertThat(solor().resolve("pizza-trial")).doesNotExist();
         assertThatThrownBy(() -> WindowCommands.run("copy", List.of("pizza-kb"), out, context(IDLE)))
-                .isInstanceOf(IllegalArgumentException.class).hasMessage("copy <folder> <new-name>");
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("copy <folder> <new-name> [for=<a few words>] [by=person|assistant]");
     }
 
     @Test
@@ -290,7 +296,9 @@ class WindowCommandsTest {
     void runningListsAKometWithItsFolderItsProcessItsDriverPortAndWhatItWasStartedFor() throws Exception {
         Path store = store("pizza-trial");
 
-        try (RunningKometsTest.Stand stand = RunningKometsTest.Stand.start(dir, store, 47991, "the command running")) {
+        // A port that is free now, so that nothing on this computer answers on it: the stand-in has no driver.
+        int port = DriverPort.free();
+        try (RunningKometsTest.Stand stand = RunningKometsTest.Stand.start(dir, store, port, "the command running")) {
             assertThat(WindowCommands.run("running", List.of(), out, context(IDLE))).isTrue();
 
             List<String> lines = said().lines().toList();
@@ -298,10 +306,211 @@ class WindowCommandsTest {
             assertThat(lines).filteredOn(line -> line.contains("process " + stand.process().pid() + " ")).singleElement().asString()
                     .startsWith("pizza-trial  a Komet that is not installed (" + RunningKometsTest.Stand.java() + ")  started ")
                     .contains("  0.1 GB heap, 1 GB cache  process " + stand.process().pid() + "  ")
-                    .endsWith("  driver port 47991  for: the command running");
+                    .as("nothing listens on the port of this stand-in, and the line says so")
+                    .endsWith("  driver port " + port + ", no answer  for: the command running");
         }
         assertThatThrownBy(() -> WindowCommands.run("running", List.of("pizza-trial"), out, context(IDLE)))
                 .isInstanceOf(IllegalArgumentException.class).hasMessage("running takes no other word.");
+    }
+
+    @Test
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = "the launcher that stands in for Komet is a shell script")
+    void openWithDriverGivesKometAFreePortAndSaysThatADriverAnswers() throws Exception {
+        store("pizza-kb");
+        KometInstallation komet = released("26.1125.228");
+        // A Komet with a UI driver: it listens on the port its command line gives, as the driver does.
+        Path listens = dir.resolve("Listens.java");
+        Files.writeString(listens, """
+                public class Listens {
+                    public static void main(String[] args) throws Exception {
+                        try (java.net.ServerSocket socket = new java.net.ServerSocket(Integer.getInteger("driver.port"), 5,
+                                java.net.InetAddress.getLoopbackAddress())) {
+                            socket.setSoTimeout(20000);
+                            socket.accept().close();
+                        }
+                    }
+                }
+                """);
+        Path options = dir.resolve("options.txt");
+        Files.writeString(komet.executable(), "#!/bin/sh\n# -Xmx${KOMET_MAX_HEAP:-42g} $KOMET_JAVA_OPTS\n"
+                + "echo \"$KOMET_JAVA_OPTS\" > '" + options + "'\n"
+                + "exec '" + RunningKometsTest.Stand.java() + "' $KOMET_JAVA_OPTS '" + listens + "'\n");
+        driverWait = java.time.Duration.ofSeconds(30);
+
+        assertThat(WindowCommands.run("open", List.of("pizza-kb", "driver"), out, context(IDLE))).isTrue();
+
+        List<String> lines = said().lines().toList();
+        String port = lines.stream().filter(line -> line.startsWith("UI driver port: ")).findFirst().orElseThrow()
+                .substring("UI driver port: ".length());
+        assertThat(Integer.parseInt(port)).isBetween(1024, 65535);
+        assertThat(Files.readString(options).strip()).as("the port reaches Komet as an option on its command line")
+                .isEqualTo("-Drocks.blockCache.bytes=1073741824 -Ddriver.port=" + port);
+        assertThat(lines.getLast()).isEqualTo("A UI driver answers on port " + port + ".");
+        assertThat(lines.get(lines.size() - 2)).isEqualTo("UI driver port: " + port);
+    }
+
+    @Test
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = "the launcher that stands in for Komet is a shell script")
+    void openWithDriverSaysSoWhenNoDriverAnswers() throws Exception {
+        store("pizza-kb");
+        KometInstallation komet = released("26.1125.228");
+        // A Komet with no UI driver ignores the port and runs on.
+        Files.writeString(komet.executable(), "#!/bin/sh\n# -Xmx${KOMET_MAX_HEAP:-42g} $KOMET_JAVA_OPTS\nexec sleep 4\n");
+
+        assertThat(WindowCommands.run("open", List.of("pizza-kb", "driver", "for=a driver trial"), out, context(IDLE))).isTrue();
+
+        List<String> lines = said().lines().toList();
+        String port = lines.get(lines.size() - 2).substring("UI driver port: ".length());
+        assertThat(lines.get(lines.size() - 3)).isEqualTo("Started for: a driver trial");
+        assertThat(lines.getLast()).isEqualTo("No UI driver answers on port " + port + " after 1 second. Komet 26.1125.228 may have"
+                + " no UI driver. A Komet that has none ignores the port.");
+
+        // A Komet that ends at once, as one does that cannot listen, is not waited for.
+        store("pizza-other");
+        Files.writeString(komet.executable(), "#!/bin/sh\n# -Xmx${KOMET_MAX_HEAP:-42g} $KOMET_JAVA_OPTS\nexit 3\n");
+        driverWait = java.time.Duration.ofSeconds(30);
+        assertThat(WindowCommands.run("open", List.of("pizza-other", "driver"), out, context(IDLE))).isTrue();
+        assertThat(said().lines().toList().getLast()).startsWith("Komet ended before a UI driver answered on port ")
+                .endsWith(". Its log says why.");
+    }
+
+    @Test
+    void openTakesTheWordDriverAfterTheFolderAndRefusesAKometThatTakesNoOption() throws Exception {
+        store("pizza-kb");
+        store("driver");
+        KometInstallation komet = released("26.1125.228");
+        WindowCommands.Context context = context(IDLE);
+
+        assertThat(WindowCommands.launch(List.of("pizza-kb"), context).driver()).isFalse();
+        assertThat(WindowCommands.launch(List.of("driver"), context).store().name()).as("a folder may be named driver")
+                .isEqualTo("driver");
+        assertThatThrownBy(() -> WindowCommands.launch(List.of("pizza-kb", "pizza-kb"), context))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage(WindowCommands.Command.OPEN.usage());
+        assertThatThrownBy(() -> WindowCommands.launch(List.of("driver", "pizza-kb"), context))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage(WindowCommands.Command.OPEN.usage());
+        assertThat(WindowCommands.Command.OPEN.usage()).endsWith("[for=<a few words>] [driver]");
+
+        WindowCommands.Launch launch = WindowCommands.launch(List.of("pizza-kb", "driver"), context);
+        assertThat(launch.driver()).isTrue();
+        assertThat(launch.environment(Optional.of(47790)).get(HeapSizing.JAVA_OPTS_VARIABLE)).endsWith("-Ddriver.port=47790");
+        assertThat(launch.environment(Optional.empty())).isEqualTo(launch.environment());
+
+        // A launcher that names no options of the dashboard's passes none on.
+        Files.writeString(komet.executable(), "a launcher that takes no options");
+        assertThatThrownBy(() -> WindowCommands.launch(List.of("pizza-kb", "driver"), context))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Komet 26.1125.228 takes no option from the dashboard, so it cannot be given the port of a UI driver.");
+    }
+
+    @Test
+    void copyWithWhatItIsForMakesATrialCopyAndSaysWhoMadeIt() throws Exception {
+        Path store = store("pizza-kb");
+        WindowCommands.Context context = context(IDLE);
+
+        assertThat(WindowCommands.run("copy", List.of("pizza-kb", "pizza-trial", "for=a trial   of the upgrade", "by=assistant"),
+                out, context)).isTrue();
+
+        Path trial = solor().resolve("pizza-trial");
+        TrialCopy.Note note = TrialCopy.read(trial).orElseThrow();
+        assertThat(note.purpose()).isEqualTo("a trial of the upgrade");
+        assertThat(note.dated()).isEqualTo(TrialCopy.Dated.MADE);
+        assertThat(note.maker()).isEqualTo("Test Assistant");
+        assertThat(note.source()).contains("pizza-kb");
+        assertThat(said().lines().toList()).containsExactly(
+                "Copied pizza-kb to pizza-trial, with its change sets, preferences and repositories: " + trial,
+                note.text(java.time.ZoneId.systemDefault()));
+        assertThat(TrialCopy.read(store)).isEmpty();
+
+        assertThat(WindowCommands.run("copy", List.of("pizza-trial", "pizza-mine", "for=mine"), out, context)).isTrue();
+        assertThat(TrialCopy.read(solor().resolve("pizza-mine")).orElseThrow().maker()).as("the person, unless by= says the assistant")
+                .isEqualTo("Test Person");
+        said();
+        assertThat(WindowCommands.run("copy", List.of("pizza-trial", "pizza-plain"), out, context)).isTrue();
+        assertThat(solor().resolve("pizza-plain").resolve(TrialCopy.FILE)).as("a copy of a trial copy, with no words, is an ordinary copy")
+                .doesNotExist();
+        assertThat(said()).doesNotContain("Trial copy");
+
+        assertThatThrownBy(() -> WindowCommands.run("copy", List.of("pizza-kb", "pizza-x", "by=assistant"), out, context))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("by= says who makes a trial copy, so it needs for=<a few words>.");
+        assertThatThrownBy(() -> WindowCommands.run("copy", List.of("pizza-kb", "pizza-x", "for=x", "by=kec"), out, context))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("by=kec is not understood. Write by=person or by=assistant.");
+        assertThatThrownBy(() -> WindowCommands.run("copy", List.of("pizza-kb", "pizza-x", "for=" + "x".repeat(81)), out, context))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("for= takes a few words, 80 characters at most. These are 81.");
+        assertThat(solor().resolve("pizza-x")).doesNotExist();
+    }
+
+    @Test
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = "Windows gives no command line of another process")
+    void quitAsksAKometByItsProcessAndWaitsForItToEnd() throws Exception {
+        Path store = store("pizza-trial");
+
+        try (RunningKometsTest.Stand stand = RunningKometsTest.Stand.start(dir, store, 47994, "the command quit")) {
+            long pid = stand.process().pid();
+            List<Long> asked = new ArrayList<>();
+            // The stand-in quits as an application does when it is asked: by itself, with no signal.
+            quit = new KometQuit.Means(Optional.of(process -> {
+                asked.add(process);
+                stand.process().getOutputStream().close();
+                return KometQuit.Asked.ASKED;
+            }), java.time.Duration.ofSeconds(20));
+
+            assertThat(WindowCommands.run("quit", List.of(Long.toString(pid)), out, context(IDLE))).isTrue();
+
+            assertThat(said()).isEqualTo("Quit a Komet that is not installed on pizza-trial, process " + pid
+                    + ". It was asked to quit as its own Quit does, and it ended.");
+            assertThat(asked).containsExactly(pid);
+            assertThat(stand.process().isAlive()).isFalse();
+        }
+    }
+
+    @Test
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = "Windows gives no command line of another process")
+    void quitRefusesAKometWithNoWordsForWhatItIsForUntilToldAndSendsNothingToOneThatStaysOpen() throws Exception {
+        Path store = store("pizza-own");
+
+        try (RunningKometsTest.Stand stand = RunningKometsTest.Stand.start(dir, store, List.of())) {
+            String pid = Long.toString(stand.process().pid());
+            List<Long> asked = new ArrayList<>();
+            // A Komet that is showing a question of its own takes the request and stays open.
+            quit = new KometQuit.Means(Optional.of(process -> {
+                asked.add(process);
+                return KometQuit.Asked.ASKED;
+            }), java.time.Duration.ofSeconds(1));
+
+            assertThatThrownBy(() -> WindowCommands.run("quit", List.of(pid), out, context(IDLE)))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageStartingWith("pizza-own  a Komet that is not installed (")
+                    .hasMessageContaining("  process " + pid)
+                    .hasMessageEndingWith("This Komet was started with no words for what it is for, so it may be a person's own."
+                            + " It was not asked to quit. Added to the command, for=none asks it all the same.");
+            assertThat(asked).as("a Komet that may be a person's own is not asked").isEmpty();
+
+            assertThatThrownBy(() -> WindowCommands.run("quit", List.of(pid, "for=none"), out, context(IDLE)))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("Asked a Komet that is not installed on pizza-own, process " + pid + " to quit. It is still running"
+                            + " after 1 second. It may be showing a question in a window of its own, and it quits when that is"
+                            + " answered. Nothing more was sent.");
+            assertThat(asked).hasSize(1);
+            assertThat(stand.process().isAlive()).as("no signal is sent to a Komet that stays open").isTrue();
+            assertThat(said()).isEmpty();
+        }
+    }
+
+    @Test
+    void quitTakesTheProcessOfAKometThatIsRunning() {
+        assertThatThrownBy(() -> WindowCommands.run("quit", List.of(), out, context(IDLE)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("quit <process> [for=none]");
+        assertThatThrownBy(() -> WindowCommands.run("quit", List.of("pizza-kb"), out, context(IDLE)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("quit <process> [for=none]. The process is the number that running prints.");
+        assertThatThrownBy(() -> WindowCommands.run("quit", List.of("12", "for=all"), out, context(IDLE)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("for=all is not understood. Write for=none.");
+        // This test's own process is running, and it is no Komet.
+        long self = ProcessHandle.current().pid();
+        assertThatThrownBy(() -> WindowCommands.run("quit", List.of(Long.toString(self)), out, context(IDLE)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Process " + self + " is not a Komet that is running. The command running lists the Komets that are.");
     }
 
     @Test
@@ -397,7 +606,7 @@ class WindowCommandsTest {
         assertThat(given.value("komet")).contains("26.1");
         assertThat(given.value("memory")).contains("less");
         assertThat(given.value("assistant")).isEmpty();
-        assertThat(WindowCommands.WORDS).isEqualTo("copy, open, trash, komet-trash, komet-install-folder, running");
+        assertThat(WindowCommands.WORDS).isEqualTo("copy, open, trash, komet-trash, komet-install-folder, running, quit");
     }
 
     private Path solor() {
@@ -443,7 +652,7 @@ class WindowCommandsTest {
                         Files.move(path, trash.resolve(path.getFileName()));
                         trashed.add(path);
                     }
-                });
+                }, quit, driverWait);
     }
 
     private String said() {

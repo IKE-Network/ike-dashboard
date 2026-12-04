@@ -90,6 +90,8 @@ public final class DashboardPreferences {
         COLLECTIONS(Node.DASHBOARD, "collections"),
         /** The folder new knowledge-base projects are made in. */
         PROJECTS(Node.DASHBOARD, "projects"),
+        /** Whether the window shows what a developer uses to try a Komet (decision 25, addition 5). */
+        DEVELOPER_OPTIONS(Node.DASHBOARD, "developerOptions"),
         /** The folder the Service tab finds tinkar-service builds in. */
         SERVICE_FOLDER(Node.DASHBOARD, "serviceFolder"),
         /** The tinkar-service jar chosen last. */

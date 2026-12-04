@@ -55,6 +55,22 @@ class StoreCopyTest {
     }
 
     @Test
+    void aCopyThatIsGivenAPurposeIsATrialCopyAndACopyOfOneIsNotOneByInheritance() throws IOException {
+        Path store = solor.resolve("pizza-kb");
+        write(store.resolve("rocks/CURRENT"), "data");
+        TrialCopy.Note note = TrialCopy.made("a trial of the upgrade", Instant.parse("2026-12-04T22:30:00Z"), "Test Person", "pizza-kb");
+
+        Path trial = StoreCopy.copy(store, "pizza-trial", Optional.of(note));
+        Path ofATrial = StoreCopy.copy(trial, "pizza-plain");
+
+        assertThat(TrialCopy.read(trial)).contains(note);
+        assertThat(trial.resolve("rocks/CURRENT")).hasContent("data");
+        assertThat(TrialCopy.read(store)).as("the folder that was copied is as it was").isEmpty();
+        assertThat(ofATrial.resolve("rocks/CURRENT")).hasContent("data");
+        assertThat(ofATrial.resolve(TrialCopy.FILE)).as("a copy with no answer is an ordinary copy").doesNotExist();
+    }
+
+    @Test
     void theCopyByBytesIsWhatAVolumeThatCannotCloneGets() throws IOException {
         Path store = solor.resolve("pizza-kb");
         write(store.resolve("rocks/CURRENT"), "data");

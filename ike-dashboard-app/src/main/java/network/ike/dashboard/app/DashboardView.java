@@ -206,7 +206,15 @@ public final class DashboardView extends BorderPane {
     private boolean updatingDashboard;
     private Consumer<NoticeAction.Upgrade> onUpgrade = action -> { };
     private Consumer<NoticeAction.Reinstall> onReinstall = action -> { };
-    private java.util.function.BiConsumer<KnowledgeBase, String> onCopy = (store, name) -> { };
+    private java.util.function.BiConsumer<KnowledgeBase, CopyRequest> onCopy = (store, request) -> { };
+    private java.util.function.BiConsumer<KnowledgeBase, String> onMarkTrialCopy = (store, purpose) -> { };
+    private List<TrialCopy.Found> trialCopies = List.of();
+    private Consumer<Boolean> onDeveloperOptions = on -> { };
+    private final javafx.scene.control.CheckBox developer = new javafx.scene.control.CheckBox("Developer options");
+    private boolean developerOptions;
+    private boolean withDriver;
+    private Set<Integer> silentDriverPorts = Set.of();
+    private Consumer<RunningKomets.Row> onQuitKomet = row -> { };
     /**
      * The window's two views, one segmented control (KEC, 2026-11-08): the knowledge bases, a list and the
      * chosen one's detail, and the notices, across the whole window. Notices is the landing page.
@@ -597,9 +605,111 @@ public final class DashboardView extends BorderPane {
      * @param rows the Komets, the one that started first at the head ({@link RunningKomets#current})
      */
     void setRunning(List<RunningKomets.Row> rows) {
+        setRunning(rows, Set.of());
+    }
+
+    /**
+     * Shows the Komets that are running, and which driver ports nothing answers on. A Komet that has no UI
+     * driver ignores the port it was given, so the list says <em>no answer</em> beside such a port
+     * (IKE-Network/ike-issues#1429).
+     *
+     * @param rows   the Komets, the one that started first at the head
+     * @param silent the driver ports of those Komets that nothing answers on ({@link DriverPort#answers})
+     */
+    void setRunning(List<RunningKomets.Row> rows, Set<Integer> silent) {
         running = List.copyOf(rows);
+        silentDriverPorts = Set.copyOf(silent);
         showRunning();
+        runningTable.refresh();
         kometList.refresh();                             // a Komet in the list is marked while it runs
+    }
+
+    /**
+     * Shows or hides what a developer uses to try a Komet: the Open rows offer <em>with the UI driver</em>
+     * (KEC, 2026-12-03, addition 5 of decision 25; IKE-Network/ike-issues#1429).
+     *
+     * @param on whether developer options are on
+     */
+    void setDeveloperOptions(boolean on) {
+        developerOptions = on;
+        developer.setSelected(on);
+        if (!on) {
+            withDriver = false;
+        }
+        showKometDetail();
+        if (!showingNotices) {
+            showDetail();
+        }
+    }
+
+    /**
+     * What the Developer options check box does when the person changes it.
+     *
+     * @param action given whether they are on
+     */
+    void setOnDeveloperOptions(Consumer<Boolean> action) {
+        onDeveloperOptions = action;
+    }
+
+    /**
+     * Whether the next Open starts Komet with its UI driver: developer options are on and the Open row's
+     * check box is ticked.
+     *
+     * @return {@code true} when Komet is to be given a driver port
+     */
+    boolean withDriver() {
+        return developerOptions && withDriver;
+    }
+
+    /** The id of the Open rows' check box that starts Komet with its UI driver. */
+    static final String WITH_DRIVER_ID = "open-with-driver";
+
+    /** The Open row's part that offers the UI driver, when developer options are on. */
+    private Optional<Node> driverPart() {
+        if (!developerOptions) {
+            return Optional.empty();
+        }
+        javafx.scene.control.CheckBox box = new javafx.scene.control.CheckBox("with the UI driver");
+        box.setId(WITH_DRIVER_ID);
+        box.setSelected(withDriver);
+        box.setMinWidth(Region.USE_PREF_SIZE);
+        box.setOnAction(event -> withDriver = box.isSelected());
+        Tooltip.install(box, new Tooltip("Starts Komet with its UI driver, on a port that the system gives and only"
+                + " programs on this computer can reach. The Running list shows the port."));
+        return Optional.of(box);
+    }
+
+    /**
+     * What Quit… on a row of the Running list does, once the person has said yes
+     * (IKE-Network/ike-issues#1427).
+     *
+     * @param action given the Komet of the row
+     */
+    void setOnQuitKomet(Consumer<RunningKomets.Row> action) {
+        onQuitKomet = action;
+    }
+
+    /**
+     * Says how a request to a Komet to quit ended: in the footer when the Komet ended, and in a dialog when
+     * it was not asked or is still running, since the person then has something to do in Komet's own window.
+     *
+     * @param outcome how the request ended
+     */
+    void showQuitOutcome(KometQuit.Outcome outcome) {
+        if (outcome.state() == KometQuit.State.ENDED) {
+            setMessage(outcome.text());
+            return;
+        }
+        Alert alert = new Alert(Alert.AlertType.WARNING);
+        alert.setTitle("Quit Komet");
+        alert.setHeaderText(outcome.state() == KometQuit.State.STILL_RUNNING ? "Komet is still running"
+                : "Komet was not asked to quit");
+        alert.setContentText(outcome.text());
+        if (getScene() != null) {
+            alert.initOwner(getScene().getWindow());
+        }
+        SelectableText.in(alert);
+        alert.show();
     }
 
     /**
@@ -759,10 +869,41 @@ public final class DashboardView extends BorderPane {
     /**
      * What Copy to a new folder does, once the person names the folder.
      *
-     * @param action given the store and the new folder's name
+     * @param action given the store, and the new folder's name with what the copy is for
      */
-    public void setOnCopy(java.util.function.BiConsumer<KnowledgeBase, String> action) {
+    void setOnCopy(java.util.function.BiConsumer<KnowledgeBase, CopyRequest> action) {
         onCopy = action;
+    }
+
+    /**
+     * What Mark as a trial copy… does, once the person says what the copy is for
+     * (IKE-Network/ike-issues#1428).
+     *
+     * @param action given the folder and what it is for
+     */
+    void setOnMarkTrialCopy(java.util.function.BiConsumer<KnowledgeBase, String> action) {
+        onMarkTrialCopy = action;
+    }
+
+    /**
+     * Shows which folders are trial copies: in the table of a knowledge base's folders, in a folder's own
+     * panel, and in the notice that counts the old ones.
+     *
+     * @param found the trial copies in the knowledge-base folder ({@link TrialCopy#find})
+     */
+    void setTrialCopies(List<TrialCopy.Found> found) {
+        trialCopies = List.copyOf(found);
+        refreshNotices();
+        if (!showingNotices) {
+            showDetail();
+        }
+    }
+
+    /** What a folder's small file says, when the folder is a trial copy. */
+    private Optional<TrialCopy.Note> trialOf(KnowledgeBase copy) {
+        Path path = copy.path().toAbsolutePath().normalize();
+        return trialCopies.stream().filter(found -> found.folder().path().toAbsolutePath().normalize().equals(path))
+                .map(TrialCopy.Found::note).findFirst();
     }
 
     /**
@@ -1269,8 +1410,12 @@ public final class DashboardView extends BorderPane {
 
     private void refreshNotices() {
         notices = Notices.compute(new Notices.Inputs(families, List.copyOf(unmanaged), statuses, nexusChecked, komets, kometRelease,
-                catalogLoaded ? Optional.of(catalog) : Optional.empty(), sync, collections, newOnNexus, dashboard, Instant.now()),
-                dismissed);
+                catalogLoaded ? Optional.of(catalog) : Optional.empty(), sync, collections, newOnNexus, dashboard, trialCopies,
+                Instant.now()), dismissed);
+        // The list of trial copies stays open while one of them is moved to the Trash, though its notice's id changes.
+        opened = opened.filter(id -> id.startsWith(TRIAL_COPIES_NOTICE))
+                .flatMap(id -> notices.stream().map(Notice::id).filter(next -> next.startsWith(TRIAL_COPIES_NOTICE)).findFirst())
+                .or(() -> opened);
         opened = opened.filter(id -> notices.stream().anyMatch(notice -> notice.id().equals(id)));
         long atRisk = notices.stream().filter(notice -> notice.urgency() == Notice.Urgency.AT_RISK).count();
         noticesTab.setText(notices.isEmpty() ? "Notices" : "Notices  ·  " + notices.size()
@@ -1318,7 +1463,8 @@ public final class DashboardView extends BorderPane {
                 runningColumn("Started", 124, row -> row.startedText(ZoneId.systemDefault())),
                 runningColumn("Memory", 150, RunningKomets.Row::memoryText),
                 runningColumn("Process", 70, row -> Long.toString(row.pid())),
-                runningColumn("Driver port", 84, row -> row.driverPort().map(String::valueOf).orElse("")),
+                runningColumn("Driver port", 84, row -> row.driverPort()
+                        .map(port -> DriverPort.shown(port, !silentDriverPorts.contains(port))).orElse("")),
                 runningColumn("Started for", 200, row -> row.purpose().orElse(""))));
         // A time or a number cut short says nothing; the folder and the words give way first.
         runningTable.getColumns().get(2).setMinWidth(122);
@@ -1375,12 +1521,15 @@ public final class DashboardView extends BorderPane {
         }).orElse(RunningKomets.NO_FOLDER);
     }
 
-    /** What can be done with a row of the Running list: its folder shown, and the row copied as the command prints it. */
+    /**
+     * What can be done with a row of the Running list: its folder shown, the row copied as the command prints
+     * it, and its Komet asked to quit.
+     */
     private ContextMenu runningMenu(RunningKomets.Row row) {
         MenuItem copy = new MenuItem("Copy");
         copy.setOnAction(event -> {
             ClipboardContent content = new ClipboardContent();
-            content.putString(row.line(runningFolder(row), ZoneId.systemDefault()));
+            content.putString(row.line(runningFolder(row), ZoneId.systemDefault(), port -> !silentDriverPorts.contains(port)));
             Clipboard.getSystemClipboard().setContent(content);
         });
         ContextMenu menu = new ContextMenu();
@@ -1390,7 +1539,56 @@ public final class DashboardView extends BorderPane {
             menu.getItems().add(reveal);
         });
         menu.getItems().add(copy);
+        MenuItem quit = new MenuItem("Quit…");
+        quit.setOnAction(event -> confirmQuit(row));
+        menu.getItems().add(quit);
         return menu;
+    }
+
+    /** Asks before a Komet is asked to quit, naming the Komet, then passes the yes on. */
+    private void confirmQuit(RunningKomets.Row row) {
+        Alert alert = quitDialog(row, runningFolder(row), ZoneId.systemDefault());
+        if (getScene() != null) {
+            alert.initOwner(getScene().getWindow());
+        }
+        alert.showAndWait().filter(button -> button.getButtonData() == ButtonBar.ButtonData.OK_DONE)
+                .ifPresent(yes -> onQuitKomet.accept(row));
+    }
+
+    /**
+     * The dialog Quit… asks with: which Komet it is, by its folder, its process, its start and what it was
+     * started for, and what a Quit keeps. Return cancels, because a Quit ends another program.
+     *
+     * @param row    the Komet
+     * @param folder its folder, as the Running list names it
+     * @param zone   the time zone the person reads the start in
+     * @return the dialog
+     */
+    static Alert quitDialog(RunningKomets.Row row, String folder, ZoneId zone) {
+        Alert alert = new Alert(Alert.AlertType.CONFIRMATION);
+        alert.setTitle("Quit Komet");
+        alert.setHeaderText("Quit " + KometQuit.named(row, folder) + "?");
+        alert.setContentText(quitText(row, zone));
+        ButtonType quit = new ButtonType("Quit", ButtonBar.ButtonData.OK_DONE);
+        alert.getButtonTypes().setAll(ButtonType.CANCEL, quit);
+        ((Button) alert.getDialogPane().lookupButton(quit)).setDefaultButton(false);
+        ((Button) alert.getDialogPane().lookupButton(ButtonType.CANCEL)).setDefaultButton(true);
+        SelectableText.in(alert);
+        return alert;
+    }
+
+    /**
+     * What Quit… says under its question.
+     *
+     * @param row  the Komet
+     * @param zone the time zone the person reads the start in
+     * @return the text
+     */
+    static String quitText(RunningKomets.Row row, ZoneId zone) {
+        String started = row.started().map(when -> "It started " + row.startedText(zone) + ". ").orElse("");
+        String purpose = row.purpose().map(words -> "It was started for: " + words + ".")
+                .orElse("It was started with no words for what it is for, so it may be a person's own.");
+        return started + purpose + "\n\n" + KometQuit.whatAQuitDoes();
     }
 
     /** The installed Komets as a list, as the knowledge bases are, and the chosen one's detail. */
@@ -1421,7 +1619,15 @@ public final class DashboardView extends BorderPane {
         fromFolder.setOnAction(event -> kometFolderChooser.get().ifPresent(onInstallKometFolder));
         Tooltip.install(fromFolder, new Tooltip("Installs a Komet that was built on this computer. It is listed as "
                 + KometInstallation.BUILT_HERE_LABEL + ", and a knowledge base opens in it only when you choose it."));
-        HBox below = new HBox(fromFolder);
+        // A setting, kept by the dashboard: it shows what a developer uses to try a Komet (decision 25, addition 5).
+        developer.setId("developer-options");
+        developer.setOnAction(event -> onDeveloperOptions.accept(developer.isSelected()));
+        Tooltip.install(developer, new Tooltip("Shows what a developer uses to try a Komet. The Open rows then offer to"
+                + " start Komet with its UI driver."));
+        Region gap = new Region();
+        HBox.setHgrow(gap, Priority.ALWAYS);
+        HBox below = new HBox(8, fromFolder, gap, developer);
+        below.setAlignment(Pos.CENTER_LEFT);
         below.setPadding(new Insets(6, 8, 6, 8));
         master.setBottom(below);
         master.setMinWidth(260);
@@ -1537,6 +1743,7 @@ public final class DashboardView extends BorderPane {
             which.setOnAction(event -> showAs[0].run());
             showAs[0].run();
             FlowPane openRow = new FlowPane(8, 6, open, which, in, as);
+            driverPart().ifPresent(openRow.getChildren()::add);
             openRow.setAlignment(Pos.CENTER_LEFT);
             openRow.setRowValignment(VPos.CENTER);
             openRow.setPadding(new Insets(6, 0, 0, 0));
@@ -1812,6 +2019,8 @@ public final class DashboardView extends BorderPane {
         boolean open = opened.filter(notice.id()::equals).isPresent();
         Optional<Question> question = open ? notice.action().flatMap(this::question) : Optional.empty();
         boolean browsing = open && notice.action().filter(NoticeAction.Browse.class::isInstance).isPresent();
+        Optional<NoticeAction.TrialCopies> listing = open ? notice.action().filter(NoticeAction.TrialCopies.class::isInstance)
+                .map(NoticeAction.TrialCopies.class::cast) : Optional.empty();
         Region card = new Region();
         card.setStyle("-fx-background-radius: 6; -fx-background-color: " + switch (notice.urgency()) {
             case AT_RISK -> "#fdecea;";
@@ -1820,7 +2029,7 @@ public final class DashboardView extends BorderPane {
         });
         card.setMaxWidth(Double.MAX_VALUE);
         card.setMaxHeight(Double.MAX_VALUE);
-        grid.add(card, 0, row, 4, question.isPresent() || browsing ? 2 : 1);
+        grid.add(card, 0, row, 4, question.isPresent() || browsing || listing.isPresent() ? 2 : 1);
 
         SelectableText heading = SelectableText.of(notice.title());
         heading.setStyle("-fx-font-weight: bold;");
@@ -1850,12 +2059,12 @@ public final class DashboardView extends BorderPane {
             boolean upgrading = action instanceof NoticeAction.Upgrade(KnowledgeBase store, Coordinate c, String k)
                     && transferring(upgradeKey(store.path()));
             Button button = new Button(updating ? "Updating …" : upgrading ? "Upgrading …" : downloading ? "Downloading …"
-                    : browsing ? "Close" : action.label());
+                    : browsing || listing.isPresent() ? "Close" : action.label());
             button.setDisable(updating || downloading || upgrading);
             button.setMinWidth(Region.USE_PREF_SIZE);
             button.setMaxWidth(Double.MAX_VALUE);
             button.setOnAction(event -> {
-                if (browsing) {
+                if (browsing || listing.isPresent()) {
                     close();
                 } else {
                     act(notice, action);
@@ -1898,7 +2107,81 @@ public final class DashboardView extends BorderPane {
             grid.add(browser, 0, row + 1, 4, 1);
             return row + 2;
         }
+        if (listing.isPresent()) {
+            grid.add(trialCopiesBox(listing.get().copies()), 0, row + 1, 4, 1);
+            return row + 2;
+        }
         return row + 1;
+    }
+
+    /** The start of the id of the notice that counts old trial copies ({@link Notices}). */
+    private static final String TRIAL_COPIES_NOTICE = "trial-copies:";
+
+    /** The id of the list of trial copies inside its notice. */
+    static final String TRIAL_COPIES_ID = "notice-trial-copies";
+
+    /**
+     * The trial copies a notice counts, inside the notice (decision 25, addition 4): what each is for, when it
+     * was made, by whom and from which folder, and its size. The ones chosen are moved to the Trash with the
+     * window's own question, which refuses a folder Komet has open and names work that is saved nowhere else.
+     * No button moves them all at once.
+     */
+    private Node trialCopiesBox(List<TrialCopy.Found> copies) {
+        ZoneId zone = ZoneId.systemDefault();
+        TableView<TrialCopy.Found> table = new TableView<>(FXCollections.observableArrayList(copies));
+        table.setId(TRIAL_COPIES_ID);
+        table.getColumns().addAll(List.of(
+                trialColumn("Folder", 210, copy -> copy.folder().name()),
+                trialColumn("What it is for", 300, copy -> copy.note().purpose()),
+                trialColumn("Date", 130, copy -> copy.note().dateText(zone)),
+                trialColumn("By", 150, copy -> copy.note().maker()),
+                trialColumn("Copied from", 160, copy -> copy.note().source().orElse("")),
+                trialColumn("Size", 80, copy -> DashboardCommand.size(copy.folder().sizeBytes()))));
+        table.getColumns().get(2).setMinWidth(122);
+        table.getColumns().get(5).setMinWidth(72);
+        table.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
+        table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_ALL_COLUMNS);
+        table.setFixedCellSize(24);
+        table.setPrefHeight(28 + 24 * Math.min(copies.size(), TABLE_ROWS) + 4);
+        table.setRowFactory(view -> {
+            TableRow<TrialCopy.Found> row = new TableRow<>();
+            row.itemProperty().addListener((observable, was, copy) -> {
+                if (copy == null) {
+                    row.setContextMenu(null);
+                    return;
+                }
+                MenuItem reveal = new MenuItem("Show in " + Finder.name());
+                reveal.setOnAction(event -> onReveal.accept(copy.folder().path()));
+                MenuItem show = new MenuItem("Show its knowledge base");
+                show.setOnAction(event -> select(KnowledgeBaseFamily.familyName(copy.folder())));
+                row.setContextMenu(new ContextMenu(reveal, show));
+            });
+            return row;
+        });
+        Button trash = new Button("Move to " + Finder.trashName() + "…");
+        trash.setId("notice-trial-copies-trash");
+        trash.setMinWidth(Region.USE_PREF_SIZE);
+        trash.setDisable(true);
+        table.getSelectionModel().getSelectedItems().addListener((javafx.collections.ListChangeListener<TrialCopy.Found>) change ->
+                trash.setDisable(table.getSelectionModel().getSelectedItems().isEmpty()));
+        trash.setOnAction(event -> confirmTrash(table.getSelectionModel().getSelectedItems().stream()
+                .map(TrialCopy.Found::folder).toList()));
+        SelectableText hint = muted("Choose the ones to move. A folder that Komet has open is not moved, and work that is"
+                + " saved nowhere else is named before anything moves.");
+        HBox.setHgrow(hint, Priority.ALWAYS);
+        HBox buttons = new HBox(10, hint, trash);
+        buttons.setAlignment(Pos.CENTER_LEFT);
+        VBox box = new VBox(8, new Separator(), table, buttons);
+        GridPane.setMargin(box, new Insets(0, 10, 12, 14));
+        return box;
+    }
+
+    private static TableColumn<TrialCopy.Found, String> trialColumn(String title, double width,
+                                                                    Function<TrialCopy.Found, String> value) {
+        TableColumn<TrialCopy.Found, String> column = new TableColumn<>(title);
+        column.setCellValueFactory(cell -> new ReadOnlyObjectWrapper<>(value.apply(cell.getValue())));
+        column.setPrefWidth(width);
+        return column;
     }
 
     /** How tall the Nexus browser is inside a notice: about ten knowledge bases, and its own two bars. */
@@ -1995,6 +2278,7 @@ public final class DashboardView extends BorderPane {
             case NoticeAction.UpdateDashboard(KometRelease release) -> onUpdateDashboard.accept(release);
             case NoticeAction.MoveDashboard() -> onMoveDashboard.run();
             case NoticeAction.Show(String family) -> select(family);
+            case NoticeAction.TrialCopies copies -> open(notice);
             case NoticeAction.Browse() -> {
                 // The browser is one control: it leaves its window to be shown inside the notice.
                 if (browserWindow != null) {
@@ -2696,6 +2980,10 @@ public final class DashboardView extends BorderPane {
         TableColumn<KnowledgeBase, String> version = column("Version", 120, this::standing);
         version.setMinWidth(100);
         table.getColumns().add(version);
+        // A trial copy says what it is for, beside the other folders of its knowledge base (decision 25, addition 4).
+        if (folders.stream().anyMatch(folder -> trialOf(folder).isPresent())) {
+            table.getColumns().add(column("Trial copy for", 220, folder -> trialOf(folder).map(TrialCopy.Note::purpose).orElse("")));
+        }
         table.getSelectionModel().select(chosen);
         table.getSelectionModel().selectedItemProperty().addListener((observable, was, now) -> {
             if (now != null && !now.name().equals(chosenFolders.get(family.name()))) {
@@ -2721,6 +3009,7 @@ public final class DashboardView extends BorderPane {
                 + "  ·  " + WHEN.format(copy.recency())
                 + copy.resolvedVersion().map(version -> "  ·  " + version).orElse("")
                 + (standing(copy).isEmpty() ? "" : "  ·  " + standing(copy))));
+        trialOf(copy).ifPresent(note -> panel.getChildren().add(muted(note.text(ZoneId.systemDefault()))));
 
         Optional<KometInstallation> komet = launcher(copy);
         Button open = new Button("Open");
@@ -2775,6 +3064,7 @@ public final class DashboardView extends BorderPane {
             actions.getChildren().add(inPart);
         }
         openAsPart(copy, this::showDetail).ifPresent(actions.getChildren()::add);
+        driverPart().ifPresent(actions.getChildren()::add);
         actions.setAlignment(Pos.CENTER_LEFT);
         panel.getChildren().add(actions);
         openAsNote(copy, komet).ifPresent(panel.getChildren()::add);
@@ -3055,12 +3345,83 @@ public final class DashboardView extends BorderPane {
         if (refusedWhileOpen("Copy " + store.name(), List.of(store))) {
             return;
         }
-        javafx.scene.control.Dialog<String> dialog = copyDialog(store);
+        javafx.scene.control.Dialog<CopyRequest> dialog = copyDialog(store);
         if (getScene() != null) {
             dialog.initOwner(getScene().getWindow());
         }
-        dialog.showAndWait().filter(text -> StoreCopy.nameProblem(store.path(), text).isEmpty())
-                .ifPresent(text -> onCopy.accept(store, text));
+        dialog.showAndWait().filter(request -> StoreCopy.nameProblem(store.path(), request.name()).isEmpty())
+                .ifPresent(request -> onCopy.accept(store, request));
+    }
+
+    /**
+     * What Copy to a new folder… is answered with.
+     *
+     * @param name    the new folder's name
+     * @param purpose what the copy is for; a copy with an answer is a trial copy
+     */
+    record CopyRequest(String name, Optional<String> purpose) {
+    }
+
+    /** Asks what a copy that was made before is for, then marks it as a trial copy. */
+    private void askMark(KnowledgeBase store) {
+        javafx.scene.control.Dialog<String> dialog = markDialog(store);
+        if (getScene() != null) {
+            dialog.initOwner(getScene().getWindow());
+        }
+        dialog.showAndWait().flatMap(TrialCopy::purpose).ifPresent(purpose -> onMarkTrialCopy.accept(store, purpose));
+    }
+
+    /**
+     * The dialog Mark as a trial copy… asks with: what a trial copy is, and what this one is for. It cannot
+     * be answered with nothing, because the answer is what makes the folder a trial copy.
+     *
+     * @param store the folder
+     * @return the dialog, answering what the copy is for, or nothing when cancelled
+     */
+    static javafx.scene.control.Dialog<String> markDialog(KnowledgeBase store) {
+        javafx.scene.control.Dialog<String> dialog = new javafx.scene.control.Dialog<>();
+        dialog.setTitle("Mark as a trial copy");
+        dialog.setHeaderText("Mark " + Names.of(store.name()) + " as a trial copy?");
+        ButtonType mark = new ButtonType("Mark", ButtonBar.ButtonData.OK_DONE);
+        dialog.getDialogPane().getButtonTypes().setAll(ButtonType.CANCEL, mark);
+        SelectableText about = SelectableText.of(markText(), SelectableText.DIALOG_WIDTH);
+        SelectableText problem = SelectableText.of("", SelectableText.DIALOG_WIDTH);
+        problem.setStyle(PROBLEM);
+        javafx.scene.control.TextField purpose = new javafx.scene.control.TextField();
+        purpose.setId("trial-copy-purpose");
+        purpose.setPrefColumnCount(28);
+        Node ok = dialog.getDialogPane().lookupButton(mark);
+        Runnable check = () -> {
+            Optional<String> wrong = TrialCopy.purposeProblem(purpose.getText());
+            problem.setText(wrong.orElse(""));
+            ok.setDisable(wrong.isPresent() || TrialCopy.purpose(purpose.getText()).isEmpty());
+        };
+        purpose.textProperty().addListener((observable, was, now) -> check.run());
+        check.run();
+        Label label = new Label(PURPOSE_QUESTION);
+        label.setMinWidth(Region.USE_PREF_SIZE);
+        HBox field = new HBox(8, label, purpose);
+        field.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(purpose, Priority.ALWAYS);
+        dialog.getDialogPane().setContent(new VBox(10, about, field, problem));
+        dialog.setResultConverter(button -> button == mark ? purpose.getText().strip() : null);
+        SelectableText.in(dialog);
+        dialog.setOnShown(event -> purpose.requestFocus());
+        return dialog;
+    }
+
+    /** The question a copy is asked, in Copy to a new folder… and in Mark as a trial copy…. */
+    static final String PURPOSE_QUESTION = "What is it for?";
+
+    /**
+     * What Mark as a trial copy… does.
+     *
+     * @return the text
+     */
+    static String markText() {
+        return "A trial copy is a copy that was made to try one thing. The dashboard writes what it is for in a small"
+                + " file in the folder, with today's date and your name, and shows that beside the folder. A notice counts"
+                + " the trial copies that are older than " + TrialCopy.OLD_WORDS + ". Nothing else in the folder changes.";
     }
 
     /**
@@ -3068,11 +3429,14 @@ public final class DashboardView extends BorderPane {
      * A plain dialog with a field of its own: a TextInputDialog puts its editor back into its own grid whenever its
      * content text changes, which took the field out of this layout.
      *
+     * It asks one more thing, which may be left empty: what the copy is for (KEC, 2026-12-03, addition 4 of
+     * decision 25). A copy with an answer is a trial copy.
+     *
      * @param store the folder to copy
-     * @return the dialog, answering the name, or nothing when cancelled
+     * @return the dialog, answering the name and what the copy is for, or nothing when cancelled
      */
-    static javafx.scene.control.Dialog<String> copyDialog(KnowledgeBase store) {
-        javafx.scene.control.Dialog<String> dialog = new javafx.scene.control.Dialog<>();
+    static javafx.scene.control.Dialog<CopyRequest> copyDialog(KnowledgeBase store) {
+        javafx.scene.control.Dialog<CopyRequest> dialog = new javafx.scene.control.Dialog<>();
         dialog.setTitle("Copy to a new folder");
         dialog.setHeaderText("Copy " + Names.of(store.name()) + " to a new folder?");
         ButtonType copy = new ButtonType("Copy", ButtonBar.ButtonData.OK_DONE);
@@ -3082,21 +3446,36 @@ public final class DashboardView extends BorderPane {
         problem.setStyle(PROBLEM);
         javafx.scene.control.TextField name = new javafx.scene.control.TextField(StoreCopy.suggestedName(store.path()));
         name.setPrefColumnCount(28);
+        javafx.scene.control.TextField purpose = new javafx.scene.control.TextField();
+        purpose.setId("trial-copy-purpose");
+        purpose.setPromptText("Empty for an ordinary copy");
+        purpose.setPrefColumnCount(28);
         Node ok = dialog.getDialogPane().lookupButton(copy);
         Runnable check = () -> {
-            Optional<String> wrong = StoreCopy.nameProblem(store.path(), name.getText());
+            Optional<String> wrong = StoreCopy.nameProblem(store.path(), name.getText())
+                    .or(() -> TrialCopy.purposeProblem(purpose.getText()));
             problem.setText(wrong.orElse(""));
             ok.setDisable(wrong.isPresent());
         };
         name.textProperty().addListener((observable, was, now) -> check.run());
+        purpose.textProperty().addListener((observable, was, now) -> check.run());
         check.run();
         Label nameLabel = new Label("New folder name");
         nameLabel.setMinWidth(Region.USE_PREF_SIZE);
-        HBox field = new HBox(8, nameLabel, name);
-        field.setAlignment(Pos.CENTER_LEFT);
-        HBox.setHgrow(name, Priority.ALWAYS);
-        dialog.getDialogPane().setContent(new VBox(10, about, field, problem));
-        dialog.setResultConverter(button -> button == copy ? name.getText().strip() : null);
+        Label purposeLabel = new Label(PURPOSE_QUESTION);
+        purposeLabel.setMinWidth(Region.USE_PREF_SIZE);
+        GridPane fields = new GridPane();
+        fields.setHgap(8);
+        fields.setVgap(8);
+        fields.addRow(0, nameLabel, name);
+        fields.addRow(1, purposeLabel, purpose);
+        GridPane.setHgrow(name, Priority.ALWAYS);
+        GridPane.setHgrow(purpose, Priority.ALWAYS);
+        SelectableText trial = SelectableText.of(copyPurposeText(), SelectableText.DIALOG_WIDTH);
+        trial.setStyle(MUTED);
+        dialog.getDialogPane().setContent(new VBox(10, about, fields, trial, problem));
+        dialog.setResultConverter(button -> button == copy
+                ? new CopyRequest(name.getText().strip(), TrialCopy.purpose(purpose.getText())) : null);
         SelectableText.in(dialog);
         // The name is ready to type over, as the Finder offers a new name.
         dialog.setOnShown(event -> {
@@ -3116,6 +3495,17 @@ public final class DashboardView extends BorderPane {
         return "This copies everything in the folder " + store.whereShown() + " into a new folder next to it: the"
                 + " knowledge base, your change sets, preferences and repositories. After that the two folders are"
                 + " separate. Each keeps its own change sets and is upgraded on its own.";
+    }
+
+    /**
+     * What Copy to a new folder says under its question about what the copy is for.
+     *
+     * @return the text
+     */
+    static String copyPurposeText() {
+        return "A copy with an answer is a trial copy: a copy made to try one thing. The dashboard notes what it is"
+                + " for, the date, your name and the folder it came from, in a small file in the copy. A notice counts"
+                + " the trial copies that are older than " + TrialCopy.OLD_WORDS + ".";
     }
 
     /** Asks about a reinstall in a dialog, from a copy's own panel and menu. A notice asks inside its card. */
@@ -3340,6 +3730,12 @@ public final class DashboardView extends BorderPane {
         items.add(copyPath);
         if (copy.kind().opensInKomet()) {
             items.add(duplicate);
+            if (trialOf(copy).isEmpty()) {
+                // For a copy that was made before the dashboard asked what a copy is for.
+                MenuItem mark = new MenuItem("Mark as a trial copy…");
+                mark.setOnAction(event -> askMark(copy));
+                items.add(mark);
+            }
         }
         MenuItem trash = new MenuItem("Move to " + Finder.trashName() + "…");
         trash.setDisable(transferring(upgradeKey(copy.path())));

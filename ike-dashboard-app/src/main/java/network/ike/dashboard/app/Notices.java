@@ -60,12 +60,14 @@ public final class Notices {
      * @param newOnNexus   the knowledge bases on Nexus that are new to this dashboard, each by its
      *                     {@link KnownKnowledgeBases#key key}: first seen after its first look, with no copy here since
      * @param dashboard    where the dashboard runs and the newest build of it, when it runs as an application
+     * @param trialCopies  the trial copies in the knowledge-base folder, whatever their age ({@link TrialCopy#find})
      * @param now          the time the notices are for
      */
     public record Inputs(List<KnowledgeBaseFamily> families, List<KnowledgeBase> unmanaged, Map<String, BuildStatus> statuses,
                          Optional<Notice.Freshness> nexusChecked, List<KometInstallation> komets, Optional<KometRelease> kometRelease,
                          Optional<NexusCatalog.Catalog> catalog, Map<Path, List<RepositorySync.Status>> sync,
-                         Set<String> collections, Set<String> newOnNexus, Optional<SelfUpdate.State> dashboard, Instant now) {
+                         Set<String> collections, Set<String> newOnNexus, Optional<SelfUpdate.State> dashboard,
+                         List<TrialCopy.Found> trialCopies, Instant now) {
 
         /**
          * Copies the collections.
@@ -81,9 +83,11 @@ public final class Notices {
          * @param collections  the collections tracked
          * @param newOnNexus   the knowledge bases new to this dashboard
          * @param dashboard    where the dashboard runs and its newest build
+         * @param trialCopies  the trial copies
          * @param now          the time
          */
         public Inputs {
+            trialCopies = List.copyOf(trialCopies);
             families = List.copyOf(families);
             unmanaged = List.copyOf(unmanaged);
             statuses = Map.copyOf(statuses);
@@ -91,6 +95,30 @@ public final class Notices {
             sync = Map.copyOf(sync);
             collections = Set.copyOf(collections);
             newOnNexus = Set.copyOf(newOnNexus);
+        }
+
+        /**
+         * The findings with no trial copy among them.
+         *
+         * @param families     the managed knowledge bases
+         * @param unmanaged    the entries not managed
+         * @param statuses     the newer-build findings
+         * @param nexusChecked when Nexus was last asked
+         * @param komets       the Komets installed
+         * @param kometRelease the newest Komet build found
+         * @param catalog      what Nexus offers
+         * @param sync         the repositories' sync states
+         * @param collections  the collections tracked
+         * @param newOnNexus   the knowledge bases new to this dashboard
+         * @param dashboard    where the dashboard runs and its newest build
+         * @param now          the time
+         */
+        public Inputs(List<KnowledgeBaseFamily> families, List<KnowledgeBase> unmanaged, Map<String, BuildStatus> statuses,
+                      Optional<Notice.Freshness> nexusChecked, List<KometInstallation> komets, Optional<KometRelease> kometRelease,
+                      Optional<NexusCatalog.Catalog> catalog, Map<Path, List<RepositorySync.Status>> sync,
+                      Set<String> collections, Set<String> newOnNexus, Optional<SelfUpdate.State> dashboard, Instant now) {
+            this(families, unmanaged, statuses, nexusChecked, komets, kometRelease, catalog, sync, collections, newOnNexus,
+                    dashboard, List.of(), now);
         }
     }
 
@@ -114,6 +142,7 @@ public final class Notices {
         newerKomet(notices, inputs);
         dashboard(notices, inputs);
         newOnNexus(notices, inputs, dismissed);
+        trialCopies(notices, inputs);
         return notices.stream()
                 .filter(notice -> !dismissed.test(notice.id()))
                 .sorted(Comparator.comparing(Notice::urgency).thenComparing(notice -> notice.title().toLowerCase(Locale.ROOT)))
@@ -239,6 +268,28 @@ public final class Notices {
                             + " Komets that are running keep running.",
                     Optional.empty(), Optional.of(new NoticeAction.UpdateDashboard(release)), inputs.nexusChecked())));
         });
+    }
+
+    /**
+     * The trial copies that are older than {@link TrialCopy#OLD}, counted in one notice with what they take
+     * (KEC, 2026-12-03, addition 4 of decision 25). Its list opens inside it, and each copy is moved to the
+     * Trash from there. Nothing moves them all at once. The notice's id names the copies, so a dismissal
+     * holds until another copy grows old.
+     */
+    private static void trialCopies(List<Notice> notices, Inputs inputs) {
+        List<TrialCopy.Found> old = TrialCopy.old(inputs.trialCopies(), inputs.now());
+        if (old.isEmpty()) {
+            return;
+        }
+        long bytes = old.stream().mapToLong(copy -> copy.folder().sizeBytes()).sum();
+        boolean one = old.size() == 1;
+        notices.add(new Notice("trial-copies:" + old.stream().map(copy -> copy.folder().name()).sorted()
+                .collect(Collectors.joining(",")), Notice.Urgency.NEWS,
+                plural(old.size(), "trial copy is", "trial copies are") + " older than " + TrialCopy.OLD_WORDS,
+                (one ? "It takes " : "They take ") + DashboardCommand.size(bytes) + ". The list says what "
+                        + (one ? "it is" : "each is") + " for, and " + (one ? "it" : "each") + " can be moved to the "
+                        + Finder.trashName() + " from there.",
+                Optional.empty(), Optional.of(new NoticeAction.TrialCopies(old)), Optional.empty()));
     }
 
     /**

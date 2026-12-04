@@ -358,7 +358,7 @@ public final class StoreUpgrade {
 
     /**
      * Carries a person's work from one store into another: the change-set folders merged, the
-     * preferences replaced, every other repository moved. A file of the same name and bytes as one the
+     * preferences replaced, the small file of a trial copy moved, every other repository moved. A file of the same name and bytes as one the
      * target has is left where it was, as the same change set; one with other bytes is a conflict, left
      * where it was and reported, never written over. A folder that is a git repository on both sides is a
      * conflict as a whole: two histories are not merged by moving files, so both stay as they were. A store that is
@@ -392,6 +392,12 @@ public final class StoreUpgrade {
             }
             moves.move(preferences, target);
             moved.add(target);
+        }
+        // A trial copy stays one after an upgrade: its small file goes with the person's work (decision 25).
+        Path trial = from.resolve(TrialCopy.FILE);
+        if (Files.isRegularFile(trial) && !Files.exists(to.resolve(TrialCopy.FILE))) {
+            moves.move(trial, to.resolve(TrialCopy.FILE));
+            merged.add(to.resolve(TrialCopy.FILE));
         }
         for (RepositorySync.Repository repository : RepositorySync.find(from)) {
             Path relative = from.relativize(repository.folder());

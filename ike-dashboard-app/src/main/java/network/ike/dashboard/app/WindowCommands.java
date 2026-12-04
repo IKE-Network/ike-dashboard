@@ -35,18 +35,24 @@ import java.util.stream.Collectors;
  * The window's actions on the command line (KEC, 2026-12-03, decision 25 of the {@code dev-ike-dashboard}
  * topic; IKE-Network/ike-issues#1422): a folder of a knowledge base copied, opened in a Komet, or moved to
  * the Trash; an installed Komet moved to the Trash; a Komet that was built on this computer installed
- * from its folder; and the Komets that are running listed (addition 3 of that decision;
- * IKE-Network/ike-issues#1425). Each command runs what the window runs, with the window's refusals.
+ * from its folder; the Komets that are running listed (addition 3 of that decision;
+ * IKE-Network/ike-issues#1425); and one of them asked to quit (IKE-Network/ike-issues#1427). Each command
+ * runs what the window runs, with the window's refusals.
  *
  * <pre>
- * copy &lt;folder&gt; &lt;new-name&gt;                 copy a folder of ~/Solor into a new folder beside it, with its
- *                                         change sets, preferences and repositories
- * open &lt;folder&gt; [komet=&lt;version&gt;] [assistant=yes|no] [memory=full|less] [for=&lt;a few words&gt;]
+ * copy &lt;folder&gt; &lt;new-name&gt; [for=&lt;a few words&gt;] [by=person|assistant]
+ *                                         copy a folder of ~/Solor into a new folder beside it, with its
+ *                                         change sets, preferences and repositories; for= says what the copy
+ *                                         is for, which makes it a trial copy with a small file of its own;
+ *                                         by= says who makes it, the person unless it says the assistant
+ * open &lt;folder&gt; [komet=&lt;version&gt;] [assistant=yes|no] [memory=full|less] [for=&lt;a few words&gt;] [driver]
  *                                         open a folder of ~/Solor in Komet: the Komet it is set to, else the
  *                                         latest, unless komet= names another; as the person with the
  *                                         assistant or with no assistant, as the folder is set unless
  *                                         assistant= says; what the command line says is used once, not kept;
- *                                         for= says what the Komet is started for, which running then shows
+ *                                         for= says what the Komet is started for, which running then shows;
+ *                                         driver starts Komet with its UI driver on a port the system gives,
+ *                                         and the reply gives the port and says whether a driver answers on it
  * trash &lt;folder&gt; … [unsaved=trash]        move folders of ~/Solor to the Trash
  * komet-trash &lt;version&gt; … [unopenable=accept]  move installed Komets to the Trash
  * komet-install-folder &lt;folder&gt; [version=&lt;version&gt;]
@@ -55,7 +61,11 @@ import java.util.stream.Collectors;
  *                                         computer and is never the latest Komet
  * running                                 the Komets that are running: for each, its folder, its version, when
  *                                         it started, its memory, its process, its driver port when it has
- *                                         one, and what it was started for
+ *                                         one, with no answer beside it when nothing answers there, and what
+ *                                         it was started for
+ * quit &lt;process&gt; [for=none]              ask a Komet of that list to quit, as its own Quit does, and wait
+ *                                         for it to end; no signal is sent; for=none answers for a Komet
+ *                                         that was started with no words for what it is for
  * </pre>
  *
  * <p>The window asks a question before some of these: whether to open a knowledge base that does not fit
@@ -75,9 +85,9 @@ final class WindowCommands {
     /** The commands, each with the word that names it and how it is written. */
     enum Command {
         /** Copies a folder of a knowledge base. */
-        COPY("copy", "copy <folder> <new-name>"),
+        COPY("copy", "copy <folder> <new-name> [for=<a few words>] [by=person|assistant]"),
         /** Opens a folder of a knowledge base in a Komet. */
-        OPEN("open", "open <folder> [komet=<version>] [assistant=yes|no] [memory=full|less] [for=<a few words>]"),
+        OPEN("open", "open <folder> [komet=<version>] [assistant=yes|no] [memory=full|less] [for=<a few words>] [driver]"),
         /** Moves folders of knowledge bases to the Trash. */
         TRASH("trash", "trash <folder> … [unsaved=trash]"),
         /** Moves installed Komets to the Trash. */
@@ -85,7 +95,9 @@ final class WindowCommands {
         /** Installs a Komet that was built on this computer. */
         KOMET_INSTALL_FOLDER("komet-install-folder", "komet-install-folder <folder> [version=<version>]"),
         /** Lists the Komets that are running. */
-        RUNNING("running", "running");
+        RUNNING("running", "running"),
+        /** Asks a Komet that is running to quit. */
+        QUIT("quit", "quit <process> [for=none]");
 
         private final String word;
         private final String usage;
@@ -171,11 +183,13 @@ final class WindowCommands {
      * @param git        the git command, if one was found
      * @param machine    this machine, with the Komets running on it, given the Komets installed
      * @param trash      moves folders to the Trash
+     * @param quit       how a Komet is asked to quit, and how long it is waited for
+     * @param driverWait how long a Komet that was given a driver port is waited for, until its driver answers
      */
     record Context(DashboardSettings settings, List<Path> kometRoots, KometPins pins, OpenAsChoices openAs,
                    OpenHistory history, Preferences heapRule, Preferences heapStores, Authors.Reading authors,
                    Optional<RepositorySync.Git> git, Function<List<KometInstallation>, HeapSizing.Machine> machine,
-                   Trash trash) {
+                   Trash trash, KometQuit.Means quit, java.time.Duration driverWait) {
 
         /**
          * Copies the folders.
@@ -191,6 +205,8 @@ final class WindowCommands {
          * @param git        the git command, if one was found
          * @param machine    this machine, given the Komets installed
          * @param trash      moves folders to the Trash
+         * @param quit       how a Komet is asked to quit
+         * @param driverWait how long a driver is waited for
          */
         Context {
             kometRoots = List.copyOf(kometRoots);
@@ -208,7 +224,8 @@ final class WindowCommands {
                     KometInstallations.defaultRoots(Path.of(System.getProperty("user.home")), settings.installLocation()),
                     KometPins.current(), OpenAsChoices.current(), OpenHistory.current(),
                     preferences.node(DashboardPreferences.Node.HEAP), preferences.node(DashboardPreferences.Node.HEAP_STORES),
-                    Authors.current(), RepositorySync.Git.find(), HeapSizing.Machine::current, Finder::trash);
+                    Authors.current(), RepositorySync.Git.find(), HeapSizing.Machine::current, Finder::trash,
+                    KometQuit.Means.current(), DriverPort.PATIENCE);
         }
 
         /**
@@ -300,17 +317,27 @@ final class WindowCommands {
             case KOMET_TRASH -> kometTrash(words, out, context);
             case KOMET_INSTALL_FOLDER -> kometInstallFolder(words, out, context);
             case RUNNING -> running(words, out, context);
+            case QUIT -> quit(words, out, context);
         }
         return true;
     }
 
     /** Copies a folder into a new folder beside it, as Copy to a new folder… does. */
     private static void copy(List<String> words, PrintStream out, Context context) throws IOException {
-        if (words.size() != 2) {
+        Given given = Given.of(words, "for", "by");
+        if (given.plain().size() != 2) {
             throw new IllegalArgumentException(Command.COPY.usage());
         }
-        KnowledgeBase store = folder(context, words.getFirst());
-        String name = words.get(1);
+        // What the copy is for makes it a trial copy, as the window's field What is it for? does.
+        Optional<String> purpose = given.value("for").flatMap(RunningKomets::purpose);
+        if (given.value("by").isPresent() && purpose.isEmpty()) {
+            throw new IllegalArgumentException("by= says who makes a trial copy, so it needs for=<a few words>.");
+        }
+        boolean assistant = given.value("by").map(WindowCommands::byAssistant).orElse(false);
+        KnowledgeBase store = folder(context, given.plain().getFirst());
+        String name = given.plain().get(1);
+        Optional<TrialCopy.Note> trial = purpose.map(words1 -> TrialCopy.made(words1, java.time.Instant.now(),
+                TrialCopy.maker(context.authors(), assistant, System.getProperty("user.name")), store.name()));
         List<String> refusals = StoreCopy.refusals(store, context.machine().apply(context.komets()).running());
         if (!refusals.isEmpty()) {
             throw new IllegalStateException(Names.plain(String.join(" ", refusals)));
@@ -319,9 +346,18 @@ final class WindowCommands {
         if (problem.isPresent()) {
             throw new IllegalStateException(Names.plain(problem.get()));
         }
-        Path copy = StoreCopy.copy(store.path(), name);
+        Path copy = StoreCopy.copy(store.path(), name, trial);
         out.printf("Copied %s to %s, with its change sets, preferences and repositories: %s%n",
                 store.name(), copy.getFileName(), copy);
+        trial.ifPresent(note -> out.println(note.text(ZoneId.systemDefault())));
+    }
+
+    private static boolean byAssistant(String word) {
+        return switch (word.toLowerCase(Locale.ROOT)) {
+            case "assistant" -> true;
+            case "person" -> false;
+            default -> throw new IllegalArgumentException("by=" + word + " is not understood. Write by=person or by=assistant.");
+        };
     }
 
     /**
@@ -333,9 +369,26 @@ final class WindowCommands {
      * @param plan    the memory it is started with
      * @param openAs  who Komet opens as
      * @param purpose what the Komet is started for, when the command says
+     * @param driver  whether Komet is started with its UI driver, on a port chosen at the launch
      */
     record Launch(KometInstallation komet, KnowledgeBase store, HeapSizing.Plan plan, OpenAs openAs,
-                  Optional<String> purpose) {
+                  Optional<String> purpose, boolean driver) {
+
+        /**
+         * The variables the launch sets, with the port of the UI driver when Komet is started with one.
+         *
+         * @param driverPort the port, when the launch has one
+         * @return the variables
+         */
+        Map<String, String> environment(Optional<Integer> driverPort) {
+            Map<String, String> variables = environment();
+            return driverPort.map(port -> RunningKomets.withOption(variables, DriverPort.option(port))).orElse(variables);
+        }
+
+        /** The same launch with the memory it was asked to open with. */
+        private Launch with(HeapSizing.Plan chosen) {
+            return new Launch(komet, store, chosen, openAs, purpose, driver);
+        }
 
         /**
          * The variables the launch sets: those that size the memory, and what the Komet is started for,
@@ -359,9 +412,11 @@ final class WindowCommands {
     }
 
     /** Opens a folder in a Komet, as the Open row does. */
-    private static void open(List<String> words, PrintStream out, Context context) throws IOException {
+    private static void open(List<String> words, PrintStream out, Context context) throws IOException, InterruptedException {
         Launch launch = launch(words, context);
-        KometLauncher.Started started = KometLauncher.start(launch.komet(), launch.store(), launch.environment(),
+        // The port is asked for at the last moment, so that no other program takes it before Komet does.
+        Optional<Integer> driverPort = launch.driver() ? Optional.of(DriverPort.free()) : Optional.empty();
+        KometLauncher.Started started = KometLauncher.start(launch.komet(), launch.store(), launch.environment(driverPort),
                 launch.openAs(), context.settings().logFolder());
         context.history().opened(KnowledgeBaseFamily.familyName(launch.store()));
         out.printf("Opening %s in Komet %s%s with %s%s%n", launch.store().name(), launch.komet().version(),
@@ -375,6 +430,15 @@ final class WindowCommands {
         launch.purpose().ifPresent(purpose -> out.println(launch.purposeKept() ? "Started for: " + purpose
                 : "What it is started for is not kept for Komet " + launch.komet().version()
                 + ", so the list of the Komets that are running shows none."));
+        if (driverPort.isPresent()) {
+            int port = driverPort.get();
+            out.printf("UI driver port: %d%n", port);
+            // A Komet that has no UI driver ignores the port, so the reply says what answers, not what was given.
+            Optional<ProcessHandle> process = ProcessHandle.of(started.pid());
+            DriverPort.Answer answer = DriverPort.await(port, context.driverWait(),
+                    () -> process.map(ProcessHandle::isAlive).orElse(false));
+            out.println(DriverPort.said(answer, port, context.driverWait(), launch.komet().version()));
+        }
     }
 
     /**
@@ -389,7 +453,9 @@ final class WindowCommands {
      */
     static Launch launch(List<String> words, Context context) throws IOException {
         Given given = Given.of(words, "komet", "assistant", "memory", "for");
-        if (given.plain().size() != 1) {
+        // The folder comes first; the one word that may follow it is driver.
+        boolean driver = given.plain().size() == 2 && given.plain().get(1).equals(DRIVER);
+        if (given.plain().isEmpty() || given.plain().size() > 2 || (given.plain().size() == 2 && !driver)) {
             throw new IllegalArgumentException(Command.OPEN.usage());
         }
         Optional<String> purpose = given.value("for").flatMap(RunningKomets::purpose);
@@ -410,6 +476,10 @@ final class WindowCommands {
                     + ". A folder is open in one Komet at a time.");
         }
         KometInstallation komet = komet(given.value("komet"), komets, store, context);
+        if (driver && !KometLauncher.takesOptions(komet)) {
+            throw new IllegalStateException("Komet " + komet.version() + " takes no option from the dashboard, so it"
+                    + " cannot be given the port of a UI driver.");
+        }
         OpenAs openAs = given.value("assistant")
                 .map(word -> OpenAs.of(context.authors(), assistant(word)))
                 .orElseGet(() -> context.openAs().openAs(context.authors(), store.path()));
@@ -417,15 +487,15 @@ final class WindowCommands {
                 HeapSizing.override(context.heapStores(), store), komet, machine);
         Optional<HeapSizing.Question> question = HeapSizing.question(store, komet, plan);
         if (question.isEmpty()) {
-            return new Launch(komet, store, plan, openAs, purpose);
+            return new Launch(komet, store, plan, openAs, purpose, driver);
         }
         HeapSizing.Question asked = question.get();
         Optional<Memory> answer = given.value("memory").map(Memory::of);
         if (answer.filter(Memory.FULL::equals).isPresent() && asked.full().isPresent()) {
-            return new Launch(komet, store, plan, openAs, purpose);
+            return new Launch(komet, store, plan, openAs, purpose, driver);
         }
         if (answer.filter(Memory.LESS::equals).isPresent() && asked.reduced().isPresent()) {
-            return new Launch(komet, store, plan.with(asked.reduced().get()), openAs, purpose);
+            return new Launch(komet, store, plan, openAs, purpose, driver).with(plan.with(asked.reduced().get()));
         }
         List<String> ways = new ArrayList<>();
         asked.full().ifPresent(need -> ways.add("memory=full opens it with " + HeapSizing.gb(need.total()) + " all the same"));
@@ -434,6 +504,9 @@ final class WindowCommands {
                 + (ways.isEmpty() ? "It cannot be opened on this machine as it is."
                 : "Added to the command, " + String.join(", and ", ways) + "."));
     }
+
+    /** The word that starts Komet with its UI driver (decision 25, addition 5). */
+    static final String DRIVER = "driver";
 
     /** The Komet a launch uses: the one the command names, else the one the knowledge base is set to, else the latest. */
     private static KometInstallation komet(Optional<String> named, List<KometInstallation> komets, KnowledgeBase store,
@@ -591,8 +664,48 @@ final class WindowCommands {
         if (!words.isEmpty()) {
             throw new IllegalArgumentException(Command.RUNNING.usage() + " takes no other word.");
         }
-        RunningKomets.lines(RunningKomets.current(context.komets()), context.settings().solor(), ZoneId.systemDefault())
-                .forEach(out::println);
+        RunningKomets.lines(RunningKomets.current(context.komets()), context.settings().solor(), ZoneId.systemDefault(),
+                DriverPort::answers).forEach(out::println);
+    }
+
+    /** The word that answers for a Komet that was started with no words for what it is for. */
+    static final String NO_PURPOSE = "none";
+
+    /**
+     * Asks a Komet of the Running list to quit, as the row's Quit… does, and waits for it to end. The Komet is
+     * named by its process, which {@code open} gives in its reply and {@code running} in each line. The
+     * window asks before it quits a Komet. A command asks nothing, so it refuses a Komet that was started
+     * with no words for what it is for, which may be a person's own, until the command line answers.
+     */
+    private static void quit(List<String> words, PrintStream out, Context context) throws IOException, InterruptedException {
+        Given given = Given.of(words, "for");
+        if (given.plain().size() != 1) {
+            throw new IllegalArgumentException(Command.QUIT.usage());
+        }
+        given.value("for").filter(word -> !word.equalsIgnoreCase(NO_PURPOSE)).ifPresent(word -> {
+            throw new IllegalArgumentException("for=" + word + " is not understood. Write for=" + NO_PURPOSE + ".");
+        });
+        long pid;
+        try {
+            pid = Long.parseLong(given.plain().getFirst());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(Command.QUIT.usage() + ". The process is the number that running prints.");
+        }
+        Path solor = context.settings().solor();
+        RunningKomets.Row row = RunningKomets.current(context.komets()).stream().filter(running -> running.pid() == pid)
+                .findFirst().orElseThrow(() -> new IllegalStateException("Process " + pid
+                        + " is not a Komet that is running. The command running lists the Komets that are."));
+        String folder = row.folderText(solor);
+        if (row.purpose().isEmpty() && given.value("for").isEmpty()) {
+            throw new IllegalStateException(row.line(folder, ZoneId.systemDefault()) + "\n"
+                    + "This Komet was started with no words for what it is for, so it may be a person's own."
+                    + " It was not asked to quit. Added to the command, for=" + NO_PURPOSE + " asks it all the same.");
+        }
+        KometQuit.Outcome outcome = KometQuit.quit(row, folder, context.quit());
+        if (outcome.state() != KometQuit.State.ENDED) {
+            throw new IllegalStateException(outcome.text());
+        }
+        out.println(outcome.text());
     }
 
     /**

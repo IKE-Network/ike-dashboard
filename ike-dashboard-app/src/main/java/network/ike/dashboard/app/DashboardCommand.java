@@ -73,7 +73,7 @@ import java.util.stream.Collectors;
  * dashboard-latest [repository-url]     the newest IKE Dashboard on Nexus
  * self-update [application]             replace a dashboard with the newest, once this command has
  *                                       ended, and open it (default: the application running this)
- * copy, open, trash, komet-trash, komet-install-folder, running
+ * copy, open, trash, komet-trash, komet-install-folder, running, quit
  *                                       the window's actions, with the window's refusals: {@link WindowCommands}
  * </pre>
  *
@@ -345,7 +345,7 @@ public final class DashboardCommand {
                 knowledgeBase -> here.contains(knowledgeBase.artifactId().toLowerCase(Locale.ROOT)))).orElse(Set.of());
         List<Notice> notices = Notices.compute(new Notices.Inputs(families, KnowledgeBaseFamily.unmanaged(knowledgeBases), statuses,
                 Optional.of(new Notice.Freshness(now, true)), komets, release, catalog, sync,
-                settings.collections(), newOnNexus, dashboard, now),
+                settings.collections(), newOnNexus, dashboard, TrialCopy.find(knowledgeBases), now),
                 NoticeDismissals.current()::dismissed);
         out.printf("%d notices%s%n", notices.size(), git.isPresent() ? "" : " (no git found: repository sync not checked)");
         for (Notice notice : notices) {

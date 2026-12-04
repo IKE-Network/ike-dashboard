@@ -197,6 +197,21 @@ class RunningKometsTest {
          * @throws InterruptedException if the wait for it is interrupted
          */
         static Stand start(Path dir, Path store, int port, String purpose) throws IOException, InterruptedException {
+            return start(dir, store, List.of("-D" + RunningKomets.DRIVER_PORT_PROPERTY + "=" + port, RunningKomets.option(purpose)));
+        }
+
+        /**
+         * Starts the process with options of the test's choosing, so one can be started with no driver port
+         * and no words for what it was started for.
+         *
+         * @param dir     a folder of the test's own
+         * @param store   the folder its command line names
+         * @param options the options on its command line, before its program
+         * @return the process, once it is among the Komets that are running
+         * @throws IOException          if it cannot be started
+         * @throws InterruptedException if the wait for it is interrupted
+         */
+        static Stand start(Path dir, Path store, List<String> options) throws IOException, InterruptedException {
             // The folder's name puts Komet's module on the command line, as Komet's own launcher does.
             Path source = Files.createDirectories(dir.resolve(KometInstallation.BUNDLE_IDENTIFIER)).resolve("Waits.java");
             Files.writeString(source, """
@@ -207,9 +222,10 @@ class RunningKometsTest {
                         }
                     }
                     """);
-            Process process = new ProcessBuilder(java().toString(), "-Xmx64m", "-D" + RunningKomets.DRIVER_PORT_PROPERTY + "=" + port,
-                    RunningKomets.option(purpose), source.toString(), "--kb=" + store)
-                    .redirectErrorStream(true).start();
+            List<String> command = new java.util.ArrayList<>(List.of(java().toString(), "-Xmx64m"));
+            command.addAll(options);
+            command.addAll(List.of(source.toString(), "--kb=" + store));
+            Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
             Stand stand = new Stand(process);
             Instant patience = Instant.now().plus(Duration.ofSeconds(30));
             while (stand.found().isEmpty() && process.isAlive() && Instant.now().isBefore(patience)) {

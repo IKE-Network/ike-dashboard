@@ -66,7 +66,9 @@ From then on it updates itself (see [Self-update](#self-update)). The links neve
   moves old ones to the Trash, one at a time or all the older ones together; it refuses a running Komet and names
   any knowledge base no remaining Komet could open (`IKE-Network/ike-issues#1363`). Above that list, *Running*
   lists every Komet running on the computer, whoever started it, and is read again every five seconds
-  (`IKE-Network/ike-issues#1425`). Each knowledge base opens in the
+  (`IKE-Network/ike-issues#1425`). *Quit…* on a row asks that Komet to quit, as its own Quit does
+  (`IKE-Network/ike-issues#1427`). Below the list, *Developer options* is a setting the dashboard keeps:
+  with it on, an Open row offers *with the UI driver* (`IKE-Network/ike-issues#1429`). Each knowledge base opens in the
   Komet chosen beside its Open button: *Latest Komet*, which follows each new install, or one installed version,
   pinned until changed and kept in the `kometPins` preferences (`IKE-Network/ike-issues#1365`).
   A dialog names the copy it acts on by its folder (`solor-gudid-kb in ~/Solor`), since a knowledge base can
@@ -162,18 +164,21 @@ application:
 "$HOME/Applications/IKE Dashboard.app/Contents/MacOS/ike-dashboard" komets
 ```
 
-A command that is refused ends with status 1 and its reason in one line. Six commands do what the window
+A command that is refused ends with status 1 and its reason in one line. Seven commands do what the window
 does, with the window's refusals (`WindowCommands`):
 
 ```bash
 ike-dashboard copy  pizza-kb pizza-trial      # Copy to a new folder…
+ike-dashboard copy  pizza-kb pizza-trial for="the new reading view" by=assistant   # … as a trial copy
 ike-dashboard open  pizza-trial               # Open, in the Komet the knowledge base is set to
 ike-dashboard open  pizza-trial komet=26.1203.1802 assistant=no
 ike-dashboard open  pizza-trial for="the new reading view"
+ike-dashboard open  pizza-trial driver        # Open, with the UI driver
 ike-dashboard trash pizza-trial               # Move to Trash…
 ike-dashboard komet-trash 26.1016.346         # the Komet tab's Move to Trash…
 ike-dashboard komet-install-folder ~/ike-dev/ike-komet-wsr   # Install from a folder…
 ike-dashboard running                         # the Komet tab's Running list
+ike-dashboard quit 4711                       # the Running list's Quit…
 ```
 
 - A folder is one in the knowledge-base folder (`~/Solor`), by its name or its path. A command acts on
@@ -195,7 +200,7 @@ ike-dashboard running                         # the Komet tab's Running list
 - `running` lists the Komets running on this computer, whoever started them, the earliest first. Its
   first line is how many there are. Each line after it is one Komet: the folder it has open, its version,
   when it started, the memory it claims, its process, its driver port when it was given one, and what it
-  was started for.
+  was started for. A driver port that nothing answers on has *no answer* beside it.
 
   ```
   1 Komet is running
@@ -205,6 +210,62 @@ ike-dashboard running                         # the Komet tab's Running list
   The rows are made from the computer's list of processes, with no change to Komet. On Windows the JDK
   gives no command line of another process, so a Komet that the dashboard installed is not listed there,
   and the words after `for=` are not kept.
+
+### Quit
+
+*Quit…* on a row of the Running list, and `quit <process>`, ask a Komet to quit
+(`IKE-Network/ike-issues#1427`). The process is the number that `open` replies with and `running` prints.
+
+- The dashboard asks, as the Dock's Quit asks an application, and Komet runs its own Quit: it saves its
+  journals and their windows, and it closes the knowledge base. Text that is typed into a form and not
+  submitted is lost, as it is when a person chooses Quit in Komet.
+- The dashboard sends no terminate signal, ever. That was tried on 2026-12-04 on a copy of a knowledge
+  base: the knowledge base was closed whole, and a journal made in that session was not listed afterwards.
+- The window asks first, and names the Komet by its folder, its process, its start and what it was started
+  for. A command asks nothing. `quit` refuses a Komet that was started with no words for what it is for,
+  because it may be a person's own, and its refusal contains the word that answers: `for=none`.
+- `quit` waits 30 seconds for the Komet to end. A Komet that is showing a question in a window of its own
+  quits when the question is answered. Until then `quit` ends with status 1, says that the Komet is still
+  running, and sends nothing more.
+- The request goes through macOS. On another system the dashboard has no way to ask, and says so.
+- A link can never cause a Quit.
+
+### Trial copies
+
+A trial copy is a copy of a folder that is made to try one thing (`IKE-Network/ike-issues#1428`).
+
+- *Copy to a new folder…* asks *What is it for?* The answer may be left empty. A copy with an answer is a
+  trial copy. `copy` takes the same words after `for=`, 80 characters at most.
+- The dashboard writes a small file in a trial copy, `.ike-trial-copy.properties`: what the copy is for,
+  the date, who made it, and the folder it came from. Who made it is the person of the file of authors.
+  `by=assistant` names the assistant of that file instead.
+- Only that file makes a folder a trial copy. The dashboard never decides it from a folder's name. A copy
+  of a trial copy is an ordinary copy, unless it is given an answer of its own.
+- *Mark as a trial copy…*, in a folder's menu, is for a copy that was made before. Its file has the date
+  it was marked.
+- The folders of a knowledge base show what each trial copy is for. An upgrade moves the small file into
+  the new version.
+- A notice counts the trial copies that are older than two weeks, with their size. Its list opens inside
+  the notice. The ones chosen there are moved to the Trash with the window's own question, which refuses
+  a folder that Komet has open and names work that is saved nowhere else. Nothing moves them all at once.
+
+### Developer options and the UI driver
+
+With Komet's UI driver a session presses a button in a running Komet and takes a picture of a window,
+through a port that only programs on the same computer can reach (`IKE-Network/ike-issues#1429`).
+
+- *Developer options*, a check box on the Komet tab, is a setting the dashboard keeps
+  (`developerOptions`). With it on, an Open row offers *with the UI driver*.
+- `open <folder> driver` does the same from the command line, whatever the setting.
+- The dashboard asks the operating system for a free port and gives it to Komet as the system property
+  `driver.port` on Komet's command line. The reply of `open` gives the port, and the Running list and
+  `running` show it.
+- A Komet that has no UI driver ignores the port. So `open` waits up to 30 seconds and says what it
+  finds: that a UI driver answers on the port, that none answers, or that Komet ended first. The Running
+  list and `running` say *no answer* beside a port that nothing answers on.
+- The dashboard opens the port to see whether something answers, and sends nothing through it. A request
+  from the dashboard or from a link reaches Komet through the request inbox, never through the driver.
+- A Komet that is an application takes no option from the dashboard, so `driver` is refused for it.
 
 ### A Komet built on this computer
 

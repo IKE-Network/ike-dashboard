@@ -278,8 +278,21 @@ public final class KometLauncher {
      * @return {@code true} when the words reach Komet's command line
      */
     static boolean takesPurpose(KometInstallation komet) {
+        return takesOptions(komet) && !windowsLauncher(komet.executable());
+    }
+
+    /**
+     * Whether a launch can give a Komet an option of the dashboard's, such as the port of its UI driver
+     * ({@link DriverPort}): a jlink image whose launcher, {@code bin/launchKomet} or Windows'
+     * {@code launchKomet.bat}, takes {@value HeapSizing#JAVA_OPTS_VARIABLE}. An application bundle takes none.
+     *
+     * @param komet the Komet
+     * @return {@code true} when an option reaches Komet's command line
+     */
+    static boolean takesOptions(KometInstallation komet) {
         Path launcher = komet.executable();
-        if (!launcher.getFileName().toString().equals("launchKomet") || !Files.isRegularFile(launcher)) {
+        if (!(launcher.getFileName().toString().equals("launchKomet") || windowsLauncher(launcher))
+                || !Files.isRegularFile(launcher)) {
             return false;
         }
         try {

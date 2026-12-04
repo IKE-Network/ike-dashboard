@@ -130,6 +130,29 @@ public sealed interface NoticeAction {
         }
     }
 
+    /**
+     * Show the list of the trial copies a notice counts, inside the notice, where each can be moved to the
+     * Trash (decision 25, addition 4).
+     *
+     * @param copies the trial copies, the oldest first
+     */
+    record TrialCopies(java.util.List<TrialCopy.Found> copies) implements NoticeAction {
+
+        /**
+         * Copies the list.
+         *
+         * @param copies the trial copies
+         */
+        public TrialCopies {
+            copies = java.util.List.copyOf(copies);
+        }
+
+        @Override
+        public String label() {
+            return "Show the list";
+        }
+    }
+
     /** Open the window of the knowledge bases Nexus offers. */
     record Browse() implements NoticeAction {
         @Override

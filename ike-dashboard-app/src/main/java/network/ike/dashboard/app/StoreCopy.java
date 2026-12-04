@@ -124,6 +124,22 @@ public final class StoreCopy {
      * @throws IOException if the name is taken or the copy fails; a partial copy is removed
      */
     public static Path copy(Path store, String name) throws IOException {
+        return copy(store, name, Optional.empty());
+    }
+
+    /**
+     * Copies a store into a new folder beside it, as a trial copy when it is given what the copy is for
+     * (KEC, 2026-12-03, addition 4 of decision 25; IKE-Network/ike-issues#1428). The small file of a trial
+     * copy is written before the copy takes its name, so a folder is never a trial copy by halves. A copy
+     * of a trial copy does not inherit the file: it is a trial copy only when it is given a purpose of its own.
+     *
+     * @param store the store
+     * @param name  the new folder's name, which {@link #nameProblem} accepts
+     * @param trial what the copy's small file says, when the copy is a trial copy
+     * @return the new folder
+     * @throws IOException if the name is taken or the copy fails; a partial copy is removed
+     */
+    static Path copy(Path store, String name, Optional<TrialCopy.Note> trial) throws IOException {
         Optional<String> problem = nameProblem(store, name);
         if (problem.isPresent()) {
             throw new IOException(problem.get());
@@ -134,6 +150,10 @@ public final class StoreCopy {
             if (!(OperatingSystem.current() == OperatingSystem.MAC && clone(store, partial))) {
                 StoreUpgrade.deleteTree(partial);
                 copyTree(store, partial);
+            }
+            TrialCopy.remove(partial);
+            if (trial.isPresent()) {
+                TrialCopy.write(partial, trial.get());
             }
             Files.move(partial, target, StandardCopyOption.ATOMIC_MOVE);
             return target;

@@ -121,6 +121,8 @@ public final class DashboardApp extends Application {
     private volatile List<KometInstallation> komets = List.of();
     /** The Komets that are running, as the window last showed them; read and written on the clock's thread. */
     private List<RunningKomets.Row> runningShown;
+    private Set<Integer> silentShown = Set.of();
+    private final Set<Long> driversAnswered = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final Map<Path, Long> dataBytes = new ConcurrentHashMap<>();
     private DashboardView view;
     private volatile String selectAfterRefresh;
@@ -178,6 +180,11 @@ public final class DashboardApp extends Application {
         heapStores = preferences.node(DashboardPreferences.Node.HEAP_STORES);
         openAsChoices = new OpenAsChoices(preferences.node(DashboardPreferences.Node.OPEN_AS));
         view = new DashboardView();
+        view.setDeveloperOptions(preferences.getBoolean(DashboardPreferences.Key.DEVELOPER_OPTIONS).orElse(false));
+        view.setOnDeveloperOptions(on -> {
+            preferences.putBoolean(DashboardPreferences.Key.DEVELOPER_OPTIONS, on);
+            view.setDeveloperOptions(on);
+        });
         view.setCollections(settings.collections());
         view.setLastOpened(history::lastOpened);
         view.setAuthors(Authors::current);
@@ -216,6 +223,8 @@ public final class DashboardApp extends Application {
         view.setOnUpgrade(this::upgrade);
         view.setOnReinstall(this::reinstall);
         view.setOnCopy(this::copyStore);
+        view.setOnMarkTrialCopy(this::markTrialCopy);
+        view.setOnQuitKomet(this::quitKomet);
         view.setOnUpdateDashboard(this::updateDashboard);
         view.setOnMoveDashboard(this::moveDashboard);
         view.setOnReveal(path -> run(() -> Finder.reveal(path), "Could not show " + Names.of(path)));
@@ -263,13 +272,67 @@ public final class DashboardApp extends Application {
     private void readRunning() {
         try {
             List<RunningKomets.Row> rows = RunningKomets.current(komets);
-            if (!rows.equals(runningShown)) {
+            // A driver that has answered once is not asked again: it listens for as long as its Komet runs.
+            driversAnswered.retainAll(rows.stream().map(RunningKomets.Row::pid).toList());
+            Set<Integer> silent = new java.util.HashSet<>();
+            for (RunningKomets.Row row : rows) {
+                if (row.driverPort().isPresent() && !driversAnswered.contains(row.pid())) {
+                    if (DriverPort.answers(row.driverPort().get())) {
+                        driversAnswered.add(row.pid());
+                    } else {
+                        silent.add(row.driverPort().get());
+                    }
+                }
+            }
+            if (!rows.equals(runningShown) || !silent.equals(silentShown)) {
                 runningShown = rows;
-                Platform.runLater(() -> view.setRunning(rows));
+                silentShown = silent;
+                Platform.runLater(() -> view.setRunning(rows, silent));
             }
         } catch (RuntimeException e) {
             // A reading that fails is tried again at the next one; an exception here would end them all.
         }
+    }
+
+    /**
+     * Marks a folder that was made before as a trial copy: writes its small file, with today's date and the
+     * person's name, and reads the folders again (IKE-Network/ike-issues#1428).
+     */
+    private void markTrialCopy(KnowledgeBase store, String purpose) {
+        TrialCopy.Note note = TrialCopy.marked(purpose, Instant.now(),
+                TrialCopy.maker(Authors.current(), false, System.getProperty("user.name")));
+        files.submit(() -> {
+            try {
+                TrialCopy.write(store.path(), note);
+                Platform.runLater(() -> {
+                    selectAfterRefresh = KnowledgeBaseFamily.familyName(store);
+                    refresh();
+                    view.setMessage("Marked " + Names.of(store.name()) + " as a trial copy for: " + note.purpose() + ".");
+                });
+            } catch (IOException e) {
+                Platform.runLater(() -> view.setMessage("Could not mark " + Names.of(store.name()) + ": " + e.getMessage()));
+            }
+        });
+    }
+
+    /**
+     * Asks a Komet of the Running list to quit, off the JavaFX thread, since the wait for it to end can
+     * take as long as {@link KometQuit#WAIT}. The list is read again when the wait ends.
+     */
+    private void quitKomet(RunningKomets.Row row) {
+        String folder = row.folderText(settings.solor());
+        view.setMessage("Asking " + KometQuit.named(row, folder) + " to quit …");
+        files.submit(() -> {
+            KometQuit.Outcome outcome;
+            try {
+                outcome = KometQuit.quit(row, folder, KometQuit.Means.current());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            readRunning();
+            Platform.runLater(() -> view.showQuitOutcome(outcome));
+        });
     }
 
     @Override
@@ -353,6 +416,7 @@ public final class DashboardApp extends Application {
                         Path.of(System.getProperty("user.home")), settings.installLocation()));
                 families = KnowledgeBaseFamily.managed(knowledgeBases);
                 List<KnowledgeBaseFamily> found = families;
+                List<TrialCopy.Found> trialCopies = TrialCopy.find(knowledgeBases);
                 List<KnowledgeBase> unmanaged = KnowledgeBaseFamily.unmanaged(knowledgeBases);
                 dataBytes.clear();
                 this.komets = komets;
@@ -383,6 +447,7 @@ public final class DashboardApp extends Application {
                         view.projects().select(created);
                     }
                     view.setKomets(komets);
+                    view.setTrialCopies(trialCopies);
                     view.setFamilies(found);
                     view.setUnmanaged(unmanaged);
                     String select = selectAfterRefresh;
@@ -878,7 +943,11 @@ public final class DashboardApp extends Application {
      * Copies a store into a new folder beside it, everything in it included (KEC, 2026-11-08): each folder is a
      * copy of its own, with its own change sets, upgraded on its own.
      */
-    private void copyStore(KnowledgeBase store, String name) {
+    private void copyStore(KnowledgeBase store, DashboardView.CopyRequest request) {
+        String name = request.name();
+        // The window is used by the person, so a trial copy made here is made by them (decision 25, addition 4).
+        Optional<TrialCopy.Note> trial = request.purpose().map(purpose -> TrialCopy.made(purpose, Instant.now(),
+                TrialCopy.maker(Authors.current(), false, System.getProperty("user.name")), store.name()));
         List<String> refusals;
         try {
             refusals = StoreCopy.refusals(store, HeapSizing.Machine.current(komets).running());
@@ -897,12 +966,12 @@ public final class DashboardApp extends Application {
         view.setMessage("Copying " + Names.of(store.name()) + " to " + Names.of(target.getFileName()) + " …");
         files.submit(() -> {
             try {
-                StoreCopy.copy(store.path(), name);
+                StoreCopy.copy(store.path(), name, trial);
                 Platform.runLater(() -> {
                     selectAfterRefresh = KnowledgeBaseFamily.familyName(store);
                     refresh();
                     view.setMessage("Copied " + Names.of(store.name()) + " to " + Names.of(target.getFileName()) + ", with its change sets,"
-                            + " preferences and repositories.");
+                            + " preferences and repositories." + trial.map(note -> " It is a trial copy for: " + note.purpose() + ".").orElse(""));
                 });
             } catch (Exception e) {
                 Platform.runLater(() -> {
@@ -1132,18 +1201,50 @@ public final class DashboardApp extends Application {
             return;
         }
         HeapSizing.Plan launched = need.get().equals(plan.need()) ? plan : plan.with(need.get());
+        // With the UI driver (decision 25, addition 5): a port the system gives, passed to Komet at the launch.
+        boolean driver = view.withDriver();
+        if (driver && !KometLauncher.takesOptions(komet)) {
+            view.setMessage("Komet " + komet.version() + " takes no option from the dashboard, so it cannot be given the"
+                    + " port of a UI driver. Did not open " + Names.of(knowledgeBase.name()) + ".");
+            return;
+        }
         try {
-            Path log = KometLauncher.launch(komet, knowledgeBase, launched.environment(),
+            Optional<Integer> driverPort = driver ? Optional.of(DriverPort.free()) : Optional.empty();
+            Map<String, String> environment = driverPort
+                    .map(port -> RunningKomets.withOption(launched.environment(), DriverPort.option(port)))
+                    .orElse(launched.environment());
+            KometLauncher.Started started = KometLauncher.start(komet, knowledgeBase, environment,
                     openAsChoices.openAs(Authors.current(), knowledgeBase.path()), settings.logFolder());
             history.opened(KnowledgeBaseFamily.familyName(knowledgeBase));
             view.setLastOpened(history::lastOpened);
-            view.setLastLog(log);
-            view.setMessage("Opening " + Names.of(knowledgeBase.name()) + " in Komet " + komet.version() + " with "
-                    + launched.need().text());
+            view.setLastLog(started.log());
+            String opening = "Opening " + Names.of(knowledgeBase.name()) + " in Komet " + komet.version() + " with "
+                    + launched.need().text();
+            view.setMessage(opening + driverPort.map(port -> ", with the UI driver on port " + port).orElse(""));
             view.heapChanged();
+            driverPort.ifPresent(port -> awaitDriver(port, started.pid(), komet.version()));
         } catch (Exception e) {
             view.setMessage("Could not start Komet " + komet.version() + ": " + e.getMessage());
         }
+    }
+
+    /**
+     * Waits, on a thread of its own, for the UI driver of a Komet that was given a port, and then says in the
+     * footer what answers there. A Komet that has no UI driver ignores the port, so the dashboard says a
+     * driver is there only once something answers.
+     */
+    private void awaitDriver(int port, long pid, String version) {
+        Thread.ofPlatform().daemon().name("ike-dashboard-driver-wait").start(() -> {
+            try {
+                Optional<ProcessHandle> process = ProcessHandle.of(pid);
+                DriverPort.Answer answer = DriverPort.await(port, DriverPort.PATIENCE,
+                        () -> process.map(ProcessHandle::isAlive).orElse(false));
+                readRunning();
+                Platform.runLater(() -> view.setMessage(DriverPort.said(answer, port, DriverPort.PATIENCE, version)));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
     }
 
     /** The Service tab: its choices kept in the preferences, and its starts and stops. */
