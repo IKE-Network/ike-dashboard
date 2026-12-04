@@ -205,6 +205,11 @@
                                         <argument>${project.build.directory}/app</argument>
                                         <argument>--module-path</argument>
                                         <argument>${project.build.directory}/app-modules${path.separator}${project.build.directory}/${project.build.finalName}.jar</argument>
+                                        <!-- The second program, ike-dashboard: the commands, with no window
+                                             (IKE-Network/ike-issues#1422). What it does not name is the first
+                                             program's: the runtime, the preview option, the version. -->
+                                        <argument>--add-launcher</argument>
+                                        <argument>ike-dashboard=${project.build.directory}/jpackage/command-${dashboard.os}.properties</argument>
                                     </arguments>
                                 </configuration>
                             </execution>

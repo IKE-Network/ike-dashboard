@@ -26,9 +26,37 @@ import java.nio.file.Path;
  * @param bundle     the {@code .app} or image folder
  * @param executable the launcher inside it, such as {@code Contents/MacOS/<executable>},
  *                   {@code bin/launchKomet} or {@code <name>.exe}
+ * @param builtHere  whether it was built on this computer and installed from its folder
+ *                   ({@link KometInstaller#installFolder}), and not taken from a release. Such a Komet is
+ *                   never the latest: a knowledge base opens in it only when a person chooses it, or a
+ *                   command names it (decision 25 of the {@code dev-ike-dashboard} topic)
  */
-public record KometInstallation(String name, String version, Path bundle, Path executable) {
+public record KometInstallation(String name, String version, Path bundle, Path executable, boolean builtHere) {
 
     /** The bundle identifier every Komet build carries. */
     public static final String BUNDLE_IDENTIFIER = "dev.ikm.komet.desktop";
+
+    /** How a Komet that was built on this computer is marked wherever Komets are listed. */
+    public static final String BUILT_HERE_LABEL = "built on this computer";
+
+    /**
+     * A Komet that came from a release.
+     *
+     * @param name       the display name
+     * @param version    its version
+     * @param bundle     the {@code .app} or image folder
+     * @param executable the launcher inside it
+     */
+    public KometInstallation(String name, String version, Path bundle, Path executable) {
+        this(name, version, bundle, executable, false);
+    }
+
+    /**
+     * This Komet as a list names it: its version, and for one built on this computer, that it was.
+     *
+     * @return {@code Komet 26.1203.1802}, or {@code Komet 26.1203.1802, built on this computer}
+     */
+    public String label() {
+        return "Komet " + version + (builtHere ? ", " + BUILT_HERE_LABEL : "");
+    }
 }

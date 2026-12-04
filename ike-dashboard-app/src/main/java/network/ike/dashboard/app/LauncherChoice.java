@@ -19,7 +19,9 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * Which installed Komet opens a store: the newest one that can read it.
+ * Which installed Komet opens a store: the newest one from a release that can read it. A Komet built on
+ * this computer ({@link KometInstallation#builtHere}) is never chosen as the latest (KEC, 2026-12-03,
+ * decision 25): a store opens in it only when it is pinned to it, or a command names it.
  *
  * <p>Until Komet's installation manifest says what each version reads (decision 7 of the
  * {@code dev-ike-dashboard} topic), one rule stands in, inferred from when the formats arrived: a 64-bit
@@ -80,18 +82,19 @@ public final class LauncherChoice {
      *
      * @param komets        the Komets installed, newest first
      * @param knowledgeBase the store
-     * @return the newest Komet that reads it, or empty when none does
+     * @return the newest Komet from a release that reads it, or empty when none does
      */
     public static Optional<KometInstallation> choose(List<KometInstallation> komets, KnowledgeBase knowledgeBase) {
         if (!knowledgeBase.kind().opensInKomet()) {
             return Optional.empty();
         }
-        return komets.stream().filter(komet -> reads(komet, knowledgeBase)).findFirst();
+        return komets.stream().filter(komet -> !komet.builtHere() && reads(komet, knowledgeBase)).findFirst();
     }
 
     /**
      * The Komet a store opens with when it may be pinned (KEC, 2026-11-08): the pinned version when it is
-     * installed and reads the store, otherwise the newest Komet that reads it.
+     * installed and reads the store, a Komet built on this computer included, otherwise the newest Komet
+     * from a release that reads it.
      *
      * @param komets        the Komets installed, newest first
      * @param knowledgeBase the store

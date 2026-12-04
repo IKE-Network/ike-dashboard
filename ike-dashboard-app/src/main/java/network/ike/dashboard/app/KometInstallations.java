@@ -195,7 +195,41 @@ public final class KometInstallations {
         }
         String version = read.getProperty("version");
         return version == null ? Optional.empty()
-                : Optional.of(new KometInstallation("Komet " + version, version, folder, launcher));
+                : Optional.of(new KometInstallation("Komet " + version, version, folder, launcher, builtHere(read)));
+    }
+
+    /**
+     * Whether an image's properties say it was built on this computer: the installer's own mark
+     * ({@value KometInstaller#BUILT_HERE}), or a source that is a file on this computer, as a Komet
+     * copied into the install location by hand has recorded it.
+     *
+     * @param properties the image's {@value KometInstaller#PROPERTIES}
+     * @return {@code true} when it did not come from a release
+     */
+    static boolean builtHere(java.util.Properties properties) {
+        return Boolean.parseBoolean(properties.getProperty(KometInstaller.BUILT_HERE, "false"))
+                || properties.getProperty("source", "").startsWith("file:");
+    }
+
+    /**
+     * The Komets that came from a release: every one that was not built on this computer.
+     *
+     * @param komets the Komets installed, newest first
+     * @return those from a release, in the same order
+     */
+    public static List<KometInstallation> released(List<KometInstallation> komets) {
+        return komets.stream().filter(komet -> !komet.builtHere()).toList();
+    }
+
+    /**
+     * The newest Komet that came from a release, which is the latest Komet: one built on this computer
+     * is never it, however new.
+     *
+     * @param komets the Komets installed, newest first
+     * @return the latest Komet, or empty when none came from a release
+     */
+    public static Optional<KometInstallation> newestReleased(List<KometInstallation> komets) {
+        return komets.stream().filter(komet -> !komet.builtHere()).findFirst();
     }
 
     /**

@@ -150,6 +150,55 @@ From then on it updates itself (see [Self-update](#self-update)). The links neve
 The Nexus check reads the `ike-restricted` login from `~/.m2/settings.xml`, filling `${env.…}`
 placeholders from the environment, so run it from a shell that has them.
 
+## The window's actions on the command line
+
+The installed dashboard has a second program beside the one that opens the window, `ike-dashboard`,
+which runs the commands of `DashboardCommand` (IKE-Network/ike-issues#1422). On macOS it is inside the
+application:
+
+```bash
+"$HOME/Applications/IKE Dashboard.app/Contents/MacOS/ike-dashboard" komets
+```
+
+A command that is refused ends with status 1 and its reason in one line. Five commands do what the window
+does, with the window's refusals (`WindowCommands`):
+
+```bash
+ike-dashboard copy  pizza-kb pizza-trial      # Copy to a new folder…
+ike-dashboard open  pizza-trial               # Open, in the Komet the knowledge base is set to
+ike-dashboard open  pizza-trial komet=26.1203.1802 assistant=no
+ike-dashboard trash pizza-trial               # Move to Trash…
+ike-dashboard komet-trash 26.1016.346         # the Komet tab's Move to Trash…
+ike-dashboard komet-install-folder ~/ike-dev/ike-komet-wsr   # Install from a folder…
+```
+
+- A folder is one in the knowledge-base folder (`~/Solor`), by its name or its path. A command acts on
+  no folder anywhere else.
+- `open` uses what is kept for the folder: the Komet its knowledge base is set to, else the latest, and
+  who Komet opens as. `komet=<version>` and `assistant=yes|no` are used once and are not kept. Komet is
+  started as a process of its own, and its author screen opens as it does from the window.
+- A command asks nothing. Where the window asks a question, the command refuses, and its refusal contains
+  the word that answers the question: `memory=full` or `memory=less` for a knowledge base that does not
+  fit in the memory that is free, `unsaved=trash` for a folder with work that is saved nowhere else,
+  `unopenable=accept` for a Komet that is the only one to open some knowledge base.
+- `open` refuses a folder that a Komet has open. The window leaves that to Komet, which says so in a
+  dialog of its own; a command has nobody to read one.
+
+### A Komet built on this computer
+
+*Install from a folder…* on the Komet tab, and `komet-install-folder`, install a Komet that was built
+on this computer: the folder of the Komet itself, with `bin/launchKomet`, or the working set that built
+it, whose image is under `komet-desktop/target/jreleaser-jlink`. The dashboard copies it into the
+install location, beside the Komets installed and never over one, as `komet-<version>`. Its version is
+the one given with `version=`, else the time it was built, which JReleaser writes at the head of the
+launcher. The folder it came from is left as it is, so a later build does not change the installed copy.
+
+Such a Komet is listed as *built on this computer*, and it is never the latest Komet, however new its
+version: a knowledge base opens in it only when it is set to it in the Open row, when it is opened from
+that Komet on the Komet tab, or when a command names it with `komet=`. A Komet that was copied into the
+install location by hand, whose `komet-app.properties` has a `source` that begins `file:`, is read the
+same way.
+
 ## Authors
 
 The dashboard starts Komet as the person who uses it. Until the registry of people runs, the person and

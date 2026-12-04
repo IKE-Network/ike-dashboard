@@ -144,7 +144,7 @@ public final class StoreCopy {
     }
 
     /** Clones a folder with {@code cp -c}, which fails where the volume cannot clone; then the copy is by bytes. */
-    private static boolean clone(Path from, Path to) throws IOException {
+    static boolean clone(Path from, Path to) throws IOException {
         try {
             Process cp = new ProcessBuilder("/bin/cp", "-cRp", from.toString(), to.toString())
                     .redirectErrorStream(true).start();

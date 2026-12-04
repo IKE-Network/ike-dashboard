@@ -190,6 +190,9 @@ public final class DashboardView extends BorderPane {
     private Consumer<Boolean> onSortChange = recent -> { };
     private Runnable onBrowse = () -> { };
     private Consumer<KometRelease> onInstallKomet = release -> { };
+    private Consumer<Path> onInstallKometFolder = folder -> { };
+    /** Asks for the folder of a Komet built on this computer; a test gives one with no chooser. */
+    private Supplier<Optional<Path>> kometFolderChooser = this::chooseKometFolder;
     private Optional<KometRelease> kometRelease = Optional.empty();
     private boolean installing;
     private Optional<SelfUpdate.State> dashboard = Optional.empty();
@@ -605,6 +608,33 @@ public final class DashboardView extends BorderPane {
     }
 
     /**
+     * What <em>Install from a folder…</em> does, once the person has chosen the folder of a Komet that was
+     * built on this computer.
+     *
+     * @param action the action, given the folder
+     */
+    public void setOnInstallKometFolder(Consumer<Path> action) {
+        onInstallKometFolder = action;
+    }
+
+    /**
+     * Replaces the chooser <em>Install from a folder…</em> opens, for a test that has no screen to answer one.
+     *
+     * @param chooser gives the folder, or empty when the person cancels
+     */
+    void setKometFolderChooser(Supplier<Optional<Path>> chooser) {
+        kometFolderChooser = chooser;
+    }
+
+    /** Asks for a folder with the system's own chooser. */
+    private Optional<Path> chooseKometFolder() {
+        javafx.stage.DirectoryChooser chooser = new javafx.stage.DirectoryChooser();
+        chooser.setTitle("Install a Komet from a folder");
+        return Optional.ofNullable(chooser.showDialog(getScene() == null ? null : getScene().getWindow()))
+                .map(java.io.File::toPath);
+    }
+
+    /**
      * Where the dashboard runs and the newest build of it, for the notice that offers the update.
      *
      * @param state what the self-update check found; empty when the dashboard runs from a build
@@ -643,7 +673,9 @@ public final class DashboardView extends BorderPane {
     }
 
     private Optional<KometRelease> newerKomet() {
-        return kometRelease.filter(release -> komets.isEmpty() || release.newerThan(komets.getFirst().version()));
+        // A Komet built on this computer is never the latest, so it does not hide a newer release.
+        return kometRelease.filter(release -> KometInstallations.newestReleased(komets)
+                .map(latest -> release.newerThan(latest.version())).orElse(true));
     }
 
     private void kometChanged() {
@@ -1274,6 +1306,15 @@ public final class DashboardView extends BorderPane {
         kometBanner.setVisible(false);
         BorderPane master = new BorderPane(kometList);
         master.setTop(kometBanner);
+        // A Komet built on this computer is installed from its folder (KEC, 2026-12-03, decision 25).
+        Button fromFolder = new Button("Install from a folder…");
+        fromFolder.setId("komet-install-folder");
+        fromFolder.setOnAction(event -> kometFolderChooser.get().ifPresent(onInstallKometFolder));
+        Tooltip.install(fromFolder, new Tooltip("Installs a Komet that was built on this computer. It is listed as "
+                + KometInstallation.BUILT_HERE_LABEL + ", and a knowledge base opens in it only when you choose it."));
+        HBox below = new HBox(fromFolder);
+        below.setPadding(new Insets(6, 8, 6, 8));
+        master.setBottom(below);
         master.setMinWidth(260);
         kometDetail.setPadding(new Insets(16, 20, 20, 20));
         ScrollPane detailScroll = new ScrollPane(kometDetail);
@@ -1329,7 +1370,7 @@ public final class DashboardView extends BorderPane {
         }
         KometInstallation komet = chosen.getFirst();
         boolean running = KometRemoval.running(komet);
-        boolean newest = komet == komets.getFirst();
+        boolean newest = KometInstallations.newestReleased(komets).filter(latest -> latest == komet).isPresent();
         SelectableText title = SelectableText.of("Komet " + komet.version());
         title.setStyle("-fx-font-size: 20px; -fx-font-weight: bold;");
         HBox heading = new HBox(12, kometTile(48), title);
@@ -1339,6 +1380,8 @@ public final class DashboardView extends BorderPane {
                 + Names.of(shownFolder(komet.bundle().getParent()))));
         SelectableText status = SelectableText.of(newest
                 ? "The newest. Knowledge bases open in it unless they are set to another."
+                : komet.builtHere()
+                ? "Built on this computer. A knowledge base opens in it only when it is set to it."
                 : "An older version. A knowledge base opens in it only when it is set to it.");
         status.setStyle(newest ? "-fx-text-fill: #2e7d32;" : MUTED);
         kometDetail.getChildren().add(status);
@@ -1534,8 +1577,12 @@ public final class DashboardView extends BorderPane {
             Label mark = new Label();
             mark.setStyle("-fx-font-size: 11px;" + MUTED);
             List<String> marks = new ArrayList<>();
-            if (komet == komets.getFirst()) {
+            boolean latest = KometInstallations.newestReleased(komets).filter(newest -> newest == komet).isPresent();
+            if (latest) {
                 marks.add("newest");
+            }
+            if (komet.builtHere()) {
+                marks.add(KometInstallation.BUILT_HERE_LABEL);
             }
             if (families.stream().anyMatch(family -> pins.of(family.name()).filter(komet.version()::equals).isPresent())) {
                 marks.add("set for some");
@@ -1544,7 +1591,7 @@ public final class DashboardView extends BorderPane {
                 marks.add("running");
             }
             mark.setText(String.join(" · ", marks));
-            if (komet == komets.getFirst()) {
+            if (latest) {
                 mark.setStyle("-fx-font-size: 11px; -fx-text-fill: #2e7d32;");
             }
             Region gap = new Region();
@@ -2581,8 +2628,11 @@ public final class DashboardView extends BorderPane {
         if (!readers.isEmpty()) {
             // Which Komet it opens in, chosen here for this knowledge base (KEC, 2026-11-08): the latest, or a pin.
             ChoiceBox<KometChoice> in = new ChoiceBox<>();
-            in.getItems().add(new KometChoice("Latest Komet (" + readers.getFirst().version() + ")", Optional.empty()));
-            readers.forEach(reader -> in.getItems().add(new KometChoice("Komet " + reader.version(), Optional.of(reader.version()))));
+            // The latest is the newest from a release: a Komet built on this computer is chosen by its own line.
+            in.getItems().add(new KometChoice(KometInstallations.newestReleased(readers)
+                    .map(latest -> "Latest Komet (" + latest.version() + ")").orElse("Latest Komet (none installed)"),
+                    Optional.empty()));
+            readers.forEach(reader -> in.getItems().add(new KometChoice(reader.label(), Optional.of(reader.version()))));
             pin.filter(version -> readers.stream().noneMatch(reader -> reader.version().equals(version)))
                     .ifPresent(missing -> in.getItems().add(new KometChoice("Komet " + missing + ", not installed",
                             Optional.of(missing))));
@@ -3141,7 +3191,7 @@ public final class DashboardView extends BorderPane {
             }
             Menu openWith = new Menu("Open with");
             komets.stream().filter(komet -> LauncherChoice.reads(komet, copy)).forEach(komet -> {
-                MenuItem item = new MenuItem("Komet " + komet.version());
+                MenuItem item = new MenuItem(komet.label());
                 item.setOnAction(event -> onOpen.accept(komet, copy));
                 openWith.getItems().add(item);
             });
@@ -3224,36 +3274,7 @@ public final class DashboardView extends BorderPane {
      * @return the text
      */
     static String trashText(Map<KnowledgeBase, UnsavedWork.Report> reports) {
-        StringBuilder text = new StringBuilder();
-        boolean several = reports.size() > 1;
-        boolean unsaved = false;
-        for (Map.Entry<KnowledgeBase, UnsavedWork.Report> entry : reports.entrySet()) {
-            UnsavedWork.Report report = entry.getValue();
-            String folder = Names.of(entry.getKey().name());
-            if (!report.findings().isEmpty()) {
-                unsaved = true;
-                text.append(several ? folder + " has work that is saved nowhere else:\n"
-                        : "This folder has work that is saved nowhere else:\n");
-                report.findings().forEach(finding -> text.append("• ").append(finding).append('\n'));
-                text.append('\n');
-            } else if (several) {
-                text.append(folder).append(report.repositories() > 0
-                        ? ": every change is committed and pushed.\n" : ": no change sets of yours.\n");
-            } else {
-                text.append(report.repositories() > 0
-                        ? "Every change in its git repositories is committed and pushed, so nothing is lost.\n\n"
-                        : "It has no change sets of yours.\n\n");
-            }
-        }
-        if (several && !unsaved) {
-            text.append('\n');
-        }
-        if (unsaved) {
-            text.append("That work goes to the ").append(Finder.trashName()).append(" with the folder. You can restore it")
-                    .append(" from the ").append(Finder.trashName()).append(" if you need it.\n\n");
-        }
-        text.append("The disk space is freed when you empty the ").append(Finder.trashName()).append('.');
-        return text.toString();
+        return UnsavedWork.trashText(reports);
     }
 
     /** A knowledge base's icon, read once per refresh. */

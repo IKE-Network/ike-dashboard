@@ -142,22 +142,20 @@ final class HeapView {
      */
     static Optional<HeapSizing.Need> confirm(Window owner, KnowledgeBase store, KometInstallation komet,
                                              HeapSizing.Plan plan) {
-        if (plan.fit() == HeapSizing.Fit.FITS) {
+        Optional<HeapSizing.Question> asked = HeapSizing.question(store, komet, plan);
+        if (asked.isEmpty()) {
             return Optional.of(plan.need());
         }
-        boolean fixed = plan.source() == HeapSizing.Source.FIXED_BY_KOMET;
+        HeapSizing.Question question = asked.get();
         ButtonType full = new ButtonType("Open with " + HeapSizing.gb(plan.need().total()), ButtonBar.ButtonData.OK_DONE);
-        HeapSizing.Need smaller = plan.largestThatFits(plan.fit() == HeapSizing.Fit.EXCEEDS_MACHINE
-                ? plan.ceiling() : plan.available());
-        ButtonType reduced = new ButtonType("Open with " + HeapSizing.gb(smaller.total()), ButtonBar.ButtonData.OTHER);
+        ButtonType reduced = new ButtonType("Open with " + question.reduced().map(need -> HeapSizing.gb(need.total())).orElse(""),
+                ButtonBar.ButtonData.OTHER);
         List<ButtonType> buttons = new ArrayList<>();
         buttons.add(ButtonType.CANCEL);
-        // A spined store holds all of its data on the heap, so it must fit: only Rocks is offered less.
-        boolean shrinks = store.kind() == StoreKind.ROCKS;
-        if (!fixed && shrinks && smaller.heap() >= HeapSizing.GIB && smaller.total() < plan.need().total()) {
+        if (question.reduced().isPresent()) {
             buttons.add(reduced);
         }
-        if (plan.fit() == HeapSizing.Fit.NOT_BESIDE_RUNNING || fixed) {
+        if (question.full().isPresent()) {
             buttons.add(full);
         }
         Alert alert = new Alert(plan.fit() == HeapSizing.Fit.EXCEEDS_MACHINE ? Alert.AlertType.WARNING
@@ -166,38 +164,15 @@ final class HeapView {
             alert.initOwner(owner);
         }
         alert.setTitle("Memory");
-        alert.setHeaderText(store.displayName() + " needs " + HeapSizing.gb(plan.need().total())
-                + (plan.fit() == HeapSizing.Fit.EXCEEDS_MACHINE
-                ? ", more than this machine gives Komet (" + HeapSizing.gb(plan.ceiling()) + ")."
-                : "; " + HeapSizing.gb(plan.available()) + " is free beside what is running."));
-        StringBuilder content = new StringBuilder();
-        if (plan.fit() == HeapSizing.Fit.NOT_BESIDE_RUNNING) {
-            content.append("Closing one of these makes room:\n").append(plan.machine().running().stream()
-                    .map(running -> "    " + running.text()).collect(Collectors.joining("\n"))).append("\n\n");
-            content.append("Opened anyway, the Komets together can claim more memory than the machine has, and the "
-                    + "system swaps or one of them runs out.");
-        } else if (shrinks) {
-            content.append("Rocks keeps its data off the heap, so a smaller heap may open and browse it, and run out "
-                    + "under a heavier load.");
-        } else {
-            content.append("A spined store keeps all of its data on the heap, so it does not open in less.");
-            content.append(" A Rocks copy keeps its data off the heap: the rule asks ")
-                    .append(HeapSizing.gb(HeapSizing.need(HeapSizing.Rule.DEFAULTS, StoreKind.ROCKS, plan.data(),
-                            store.statedAxiomBytes().orElse(0L)).total()))
-                    .append(" for one.");
-        }
-        if (fixed) {
-            content.append("\n\nKomet ").append(komet.version())
-                    .append(" starts at 42 GB whatever its store needs; a Komet built after it takes the heap the rule asks.");
-        }
-        alert.setContentText(content.toString());
+        alert.setHeaderText(question.header());
+        alert.setContentText(question.content());
         alert.getDialogPane().setMinWidth(520);
         SelectableText.in(alert);
         Optional<ButtonType> answer = alert.showAndWait();
         if (answer.isEmpty() || answer.get() == ButtonType.CANCEL) {
             return Optional.empty();
         }
-        return Optional.of(answer.get() == reduced ? smaller : plan.need());
+        return Optional.of(answer.get() == reduced ? question.reduced().orElse(plan.need()) : plan.need());
     }
 
     /**

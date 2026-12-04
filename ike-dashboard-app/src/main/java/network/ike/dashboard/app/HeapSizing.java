@@ -482,6 +482,69 @@ public final class HeapSizing {
         return Optional.of(roundUp(loaded + reasoner));
     }
 
+    /**
+     * The question a launch that does not fit raises, apart from the window that asks it: what is said,
+     * and what the launch may still be given. The window asks it in a dialog ({@code HeapView.confirm}); the
+     * command line refuses with the same words and the word that answers it ({@code WindowCommands}).
+     *
+     * @param header  what does not fit, in one sentence
+     * @param content what follows from opening it all the same
+     * @param full    what the store needs, when it may be opened with that all the same: beside the Komets
+     *                running, or in a Komet that fixes its own heap
+     * @param reduced the most that fits, when the store may be opened with less: a Rocks store, in a Komet
+     *                that takes its heap
+     */
+    public record Question(String header, String content, Optional<Need> full, Optional<Need> reduced) {
+    }
+
+    /**
+     * The question a launch raises, if any.
+     *
+     * @param store the store
+     * @param komet the Komet
+     * @param plan  what the store would be launched with
+     * @return the question, or empty when the launch fits and nothing is asked
+     */
+    public static Optional<Question> question(KnowledgeBase store, KometInstallation komet, Plan plan) {
+        if (plan.fit() == Fit.FITS) {
+            return Optional.empty();
+        }
+        boolean fixed = plan.source() == Source.FIXED_BY_KOMET;
+        Need smaller = plan.largestThatFits(plan.fit() == Fit.EXCEEDS_MACHINE
+                ? plan.ceiling() : plan.available());
+        // A spined store holds all of its data on the heap, so it must fit: only Rocks is offered less.
+        boolean shrinks = store.kind() == StoreKind.ROCKS;
+        Optional<Need> reduced = !fixed && shrinks && smaller.heap() >= GIB
+                && smaller.total() < plan.need().total() ? Optional.of(smaller) : Optional.empty();
+        Optional<Need> full = plan.fit() == Fit.NOT_BESIDE_RUNNING || fixed
+                ? Optional.of(plan.need()) : Optional.empty();
+        String header = store.displayName() + " needs " + gb(plan.need().total())
+                + (plan.fit() == Fit.EXCEEDS_MACHINE
+                ? ", more than this machine gives Komet (" + gb(plan.ceiling()) + ")."
+                : "; " + gb(plan.available()) + " is free beside what is running.");
+        StringBuilder content = new StringBuilder();
+        if (plan.fit() == Fit.NOT_BESIDE_RUNNING) {
+            content.append("Closing one of these makes room:\n").append(plan.machine().running().stream()
+                    .map(running -> "    " + running.text()).collect(java.util.stream.Collectors.joining("\n"))).append("\n\n");
+            content.append("Opened anyway, the Komets together can claim more memory than the machine has, and the "
+                    + "system swaps or one of them runs out.");
+        } else if (shrinks) {
+            content.append("Rocks keeps its data off the heap, so a smaller heap may open and browse it, and run out "
+                    + "under a heavier load.");
+        } else {
+            content.append("A spined store keeps all of its data on the heap, so it does not open in less.");
+            content.append(" A Rocks copy keeps its data off the heap: the rule asks ")
+                    .append(gb(need(Rule.DEFAULTS, StoreKind.ROCKS, plan.data(),
+                            store.statedAxiomBytes().orElse(0L)).total()))
+                    .append(" for one.");
+        }
+        if (fixed) {
+            content.append("\n\nKomet ").append(komet.version())
+                    .append(" starts at 42 GB whatever its store needs; a Komet built after it takes the heap the rule asks.");
+        }
+        return Optional.of(new Question(header, content.toString(), full, reduced));
+    }
+
     private static Fit fit(long total, long available, long ceiling) {
         if (total <= available) {
             return Fit.FITS;

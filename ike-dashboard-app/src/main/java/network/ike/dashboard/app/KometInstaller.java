@@ -59,6 +59,22 @@ public final class KometInstaller {
     /** The file an installed image keeps its provenance in; its presence marks a Komet image. */
     public static final String PROPERTIES = "komet-app.properties";
 
+    /**
+     * The key of {@value #PROPERTIES} that marks a Komet built on this computer and installed from its
+     * folder ({@link #installFolder}); {@code true} there.
+     */
+    public static final String BUILT_HERE = "builtHere";
+
+    /** Where a working set's build leaves Komet's image, below the working set's folder. */
+    static final String BUILD_IMAGES = "komet-desktop/target/jreleaser-jlink/assemble/komet-standard/jlink";
+
+    /** The line JReleaser writes at the head of {@code launchKomet}, which ends with the time of the build. */
+    private static final java.util.regex.Pattern GENERATED = java.util.regex.Pattern.compile(
+            "Generated with JReleaser \\S+ at (\\S+)");
+
+    /** A Komet version: numbers with full stops between, such as {@code 26.1203.1802}. */
+    private static final java.util.regex.Pattern VERSION = java.util.regex.Pattern.compile("\\d+(\\.\\d+)+");
+
     private static final Duration TIMEOUT = Duration.ofMinutes(30);
 
     private KometInstaller() {
@@ -192,6 +208,172 @@ public final class KometInstaller {
         } finally {
             deleteTree(staging);
         }
+    }
+
+    /**
+     * Installs a Komet that was built on this computer, from its folder (KEC, 2026-12-03, decision 25 of
+     * the {@code dev-ike-dashboard} topic): the folder is copied into {@code <install location>/komet-<version>},
+     * beside the Komets installed and never over one, and marked {@value #BUILT_HERE}, so it is listed as
+     * built on this computer and is never chosen as the latest Komet. The folder itself is left as it is, so
+     * a later build that writes over it does not change the installed copy. On macOS the files are cloned,
+     * as a store's are ({@link StoreCopy}).
+     *
+     * @param folder          a Komet image, with {@code bin/launchKomet}; or a working set's folder, or a
+     *                        folder of its build, with one such image below it ({@link #imageIn})
+     * @param version         the version to install it as, or empty for the image's own: the one its
+     *                        {@value #PROPERTIES} gives, else the time it was built ({@link #builtAt})
+     * @param installLocation where Komets are installed
+     * @param progress        told what is happening, in words
+     * @return the installed Komet
+     * @throws IOException          if the folder contains no Komet, no version can be read and none was
+     *                              given, that version is installed already, or the copy fails
+     * @throws InterruptedException if the wait for the copy is interrupted
+     */
+    public static KometInstallation installFolder(Path folder, Optional<String> version, Path installLocation,
+                                                  Consumer<String> progress) throws IOException, InterruptedException {
+        Path image = imageIn(folder);
+        Properties own = new Properties();
+        if (Files.isRegularFile(image.resolve(PROPERTIES))) {
+            try (InputStream in = Files.newInputStream(image.resolve(PROPERTIES))) {
+                own.load(in);
+            }
+        }
+        Optional<Instant> built = builtAt(image);
+        String installed = version.map(String::strip).or(() -> Optional.ofNullable(own.getProperty("version")))
+                .or(() -> built.map(KometInstaller::versionAt))
+                .orElseThrow(() -> new IOException(image + " does not say when it was built. Give its version, such as "
+                        + versionAt(Instant.now()) + ", which is the date and time now."));
+        if (!VERSION.matcher(installed).matches()) {
+            throw new IOException(installed + " is not a Komet version. A version is numbers with full stops between,"
+                    + " such as " + versionAt(Instant.now()) + ".");
+        }
+        Files.createDirectories(installLocation);
+        Path target = installLocation.resolve(imageFolder(installed));
+        refuseExisting(target);
+        if (target.toAbsolutePath().toString().chars().anyMatch(Character::isWhitespace)) {
+            throw new IOException("Komet's launcher cannot run from a path with a space in it: " + target
+                    + ". Choose an install location without one.");
+        }
+        Path staging = Files.createTempDirectory(installLocation, ".komet-" + installed + "-");
+        try {
+            progress.accept("Copying Komet " + installed + " from " + image + " …");
+            Path copy = staging.resolve("image");
+            if (!(OperatingSystem.current() == OperatingSystem.MAC && StoreCopy.clone(image, copy))) {
+                deleteTree(copy);
+                StoreCopy.copyTree(image, copy);
+            }
+            Properties properties = new Properties();
+            properties.setProperty("version", installed);
+            properties.setProperty(BUILT_HERE, "true");
+            properties.setProperty("source", image.toUri().toString());
+            built.ifPresent(at -> properties.setProperty("builtAt", at.toString()));
+            properties.setProperty("installedAt", Instant.now().toString());
+            try (OutputStream out = Files.newOutputStream(copy.resolve(PROPERTIES))) {
+                properties.store(out, "Installed by the IKE Dashboard from a folder");
+            }
+            Files.move(copy, target);
+        } finally {
+            deleteTree(staging);
+        }
+        return KometInstallations.read(target)
+                .orElseThrow(() -> new IOException("Installed " + target + " but cannot read it back"));
+    }
+
+    /**
+     * The Komet image in a folder a person names: the folder itself when it has Komet's launcher; else
+     * the one image a build left below it, for a working set's folder ({@value #BUILD_IMAGES}), or any
+     * folder on that path, such as {@code komet-desktop} or its {@code target}; else the one image that
+     * is in the folder, or in a folder inside it.
+     *
+     * @param folder the folder
+     * @return the image's folder
+     * @throws IOException if the folder contains no Komet image, or more than one
+     */
+    static Path imageIn(Path folder) throws IOException {
+        Path named = folder.toAbsolutePath().normalize();
+        if (!Files.isDirectory(named)) {
+            throw new IOException(named + " is not a folder");
+        }
+        if (runs(named)) {
+            return named;
+        }
+        if (KometInstallations.imageLauncher(named).isPresent()) {
+            throw new IOException(named + " has Komet's launcher and no Java runtime, so it is not a Komet that runs."
+                    + " Name the folder of the Komet itself, which has bin/java beside bin/launchKomet.");
+        }
+        // A build leaves its images two folders below one fixed path of the working set. The folder named
+        // may be the working set, or any folder on that path, so the rest of the path is tried from each.
+        Path relative = Path.of(BUILD_IMAGES);
+        Path start = named;
+        for (int from = 0; from < relative.getNameCount(); from++) {
+            Path rest = named.resolve(relative.subpath(from, relative.getNameCount()).toString());
+            if (Files.isDirectory(rest)) {
+                start = rest;
+                break;
+            }
+        }
+        List<Path> images;
+        try (Stream<Path> found = Files.find(start, 2, (path, attributes) -> attributes.isDirectory() && runs(path))) {
+            images = found.sorted().toList();
+        }
+        if (images.isEmpty()) {
+            throw new IOException(named + " contains no Komet: a Komet's folder has bin/launchKomet and bin/java in it."
+                    + " Build Komet first, or name the folder of the Komet itself.");
+        }
+        if (images.size() > 1) {
+            throw new IOException(named + " contains " + images.size() + " Komets. Name the folder of one: "
+                    + images.stream().map(Path::toString).collect(java.util.stream.Collectors.joining(", ")));
+        }
+        return images.getFirst();
+    }
+
+    /**
+     * Whether a folder is a Komet that runs: Komet's launcher, and the Java runtime the launcher starts.
+     * A build also leaves the launcher with no runtime beside it, in the folder JReleaser assembles the
+     * image from, and that folder is not a Komet.
+     *
+     * @param folder the folder
+     * @return {@code true} when it has {@code bin/launchKomet} and {@code bin/java}
+     */
+    static boolean runs(Path folder) {
+        Path bin = folder.resolve("bin");
+        return KometInstallations.imageLauncher(folder).isPresent()
+                && (Files.isRegularFile(bin.resolve("java")) || Files.isRegularFile(bin.resolve("java.exe")));
+    }
+
+    /**
+     * When a Komet image was built, read from the head of its launcher, where JReleaser writes the time
+     * it generated {@code launchKomet}. A launcher without that line gives no time.
+     *
+     * @param image the image's folder
+     * @return the time, or empty when the launcher does not say
+     */
+    static Optional<Instant> builtAt(Path image) {
+        Optional<Path> launcher = KometInstallations.imageLauncher(image);
+        if (launcher.isEmpty()) {
+            return Optional.empty();
+        }
+        try (Stream<String> lines = Files.lines(launcher.get())) {
+            return lines.limit(10).map(GENERATED::matcher).filter(java.util.regex.Matcher::find)
+                    .map(matcher -> matcher.group(1)).findFirst()
+                    .map(time -> java.time.OffsetDateTime.parse(time).toInstant());
+        } catch (IOException | java.io.UncheckedIOException | java.time.format.DateTimeParseException e) {
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * The version a Komet built at a time has, as a release's is made ({@code ike:jpackage-props}): the
+     * year's last two digits, the month and day as one number, and the hour and minute as one number, in
+     * UTC, each without leading zeros.
+     *
+     * @param built when it was built
+     * @return such as {@code 26.1203.1802}, or {@code 26.105.7} for 2026-01-05 00:07 UTC
+     */
+    static String versionAt(Instant built) {
+        java.time.ZonedDateTime utc = built.atZone(java.time.ZoneOffset.UTC);
+        return utc.getYear() % 100 + "." + (utc.getMonthValue() * 100 + utc.getDayOfMonth()) + "."
+                + (utc.getHour() * 100 + utc.getMinute());
     }
 
     /**

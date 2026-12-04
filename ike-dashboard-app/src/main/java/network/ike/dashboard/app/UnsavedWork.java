@@ -63,6 +63,46 @@ public final class UnsavedWork {
     }
 
     /**
+     * What Move to Trash says: for each folder, what in it is saved nowhere else, or that everything is. The
+     * window shows it before it asks, and the command line refuses with it.
+     *
+     * @param reports each folder with what was read of it, in the order they are named
+     * @return the words
+     */
+    static String trashText(java.util.Map<KnowledgeBase, Report> reports) {
+        StringBuilder text = new StringBuilder();
+        boolean several = reports.size() > 1;
+        boolean unsaved = false;
+        for (java.util.Map.Entry<KnowledgeBase, Report> entry : reports.entrySet()) {
+            Report report = entry.getValue();
+            String folder = Names.of(entry.getKey().name());
+            if (!report.findings().isEmpty()) {
+                unsaved = true;
+                text.append(several ? folder + " has work that is saved nowhere else:\n"
+                        : "This folder has work that is saved nowhere else:\n");
+                report.findings().forEach(finding -> text.append("• ").append(finding).append('\n'));
+                text.append('\n');
+            } else if (several) {
+                text.append(folder).append(report.repositories() > 0
+                        ? ": every change is committed and pushed.\n" : ": no change sets of yours.\n");
+            } else {
+                text.append(report.repositories() > 0
+                        ? "Every change in its git repositories is committed and pushed, so nothing is lost.\n\n"
+                        : "It has no change sets of yours.\n\n");
+            }
+        }
+        if (several && !unsaved) {
+            text.append('\n');
+        }
+        if (unsaved) {
+            text.append("That work goes to the ").append(Finder.trashName()).append(" with the folder. You can restore it")
+                    .append(" from the ").append(Finder.trashName()).append(" if you need it.\n\n");
+        }
+        text.append("The disk space is freed when you empty the ").append(Finder.trashName()).append('.');
+        return text.toString();
+    }
+
+    /**
      * Reads a store's repositories and change sets.
      *
      * @param git   the git command, if one was found

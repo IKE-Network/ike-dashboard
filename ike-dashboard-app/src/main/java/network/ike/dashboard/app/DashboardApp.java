@@ -207,6 +207,7 @@ public final class DashboardApp extends Application {
         projects.setOnReveal(path -> run(() -> Finder.reveal(path), "Could not show " + Names.of(path)));
         projects.setOnCancel(() -> Optional.ofNullable(mavenRun).ifPresent(run -> run.cancel(true)));
         view.setOnInstallKomet(this::installKomet);
+        view.setOnInstallKometFolder(this::installKometFolder);
         view.setOnUpgrade(this::upgrade);
         view.setOnReinstall(this::reinstall);
         view.setOnCopy(this::copyStore);
@@ -915,6 +916,29 @@ public final class DashboardApp extends Application {
             } catch (Exception e) {
                 transfer.finished(Transfer.State.FAILED, "Could not install Komet " + release.version() + ": " + e.getMessage());
                 Platform.runLater(() -> view.setInstalling(false));
+            }
+        });
+    }
+
+    /**
+     * Installs a Komet that was built on this computer from the folder the person chose (KEC, 2026-12-03,
+     * decision 25): copied beside the Komets installed, listed as built on this computer, and never the
+     * latest Komet.
+     */
+    private void installKometFolder(Path folder) {
+        view.setMessage("Installing the Komet in " + Names.of(folder) + " …");
+        files.submit(() -> {
+            try {
+                KometInstallation installed = KometInstaller.installFolder(folder, Optional.empty(),
+                        settings.installLocation(), words -> Platform.runLater(() -> view.setMessage(words)));
+                Platform.runLater(() -> {
+                    refresh();
+                    view.setMessage("Installed Komet " + installed.version() + ", " + KometInstallation.BUILT_HERE_LABEL
+                            + ". A knowledge base opens in it only when you choose it.");
+                });
+            } catch (Exception e) {
+                Platform.runLater(() -> view.setMessage("Could not install a Komet from " + Names.of(folder) + ": "
+                        + e.getMessage()));
             }
         });
     }

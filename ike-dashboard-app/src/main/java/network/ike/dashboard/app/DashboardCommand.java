@@ -73,7 +73,12 @@ import java.util.stream.Collectors;
  * dashboard-latest [repository-url]     the newest IKE Dashboard on Nexus
  * self-update [application]             replace a dashboard with the newest, once this command has
  *                                       ended, and open it (default: the application running this)
+ * copy, open, trash, komet-trash, komet-install-folder
+ *                                       the window's actions, with the window's refusals: {@link WindowCommands}
  * </pre>
+ *
+ * <p>The installed dashboard runs these through its second program, {@code ike-dashboard}
+ * ({@link DashboardCommandLine}).
  */
 public final class DashboardCommand {
 
@@ -154,11 +159,17 @@ public final class DashboardCommand {
                                     release.sizeBytes() > 0 ? size(release.sizeBytes()) : "size unknown"),
                             () -> out.println("No IKE Dashboard build found"));
             case "self-update" -> selfUpdate(out, settings, args.length > 1 ? Optional.of(Path.of(args[1])) : Optional.empty());
-            default -> throw new IllegalArgumentException("Unknown command " + command
-                    + "; use list, check, notices, komets, heap, download, projects, kb-draft, kb-new, kb-remote-draft, kb-remote,"
-                    + " ws-new, ws-add, ws-remove, changes-remote-check, changes-remote, preferences-remote-check,"
-                    + " preferences-remote, preferences-send, authors,"
-                    + " dashboard-latest or self-update");
+            default -> {
+                // The window's actions are commands of their own class: copy, open, trash and the rest.
+                if (WindowCommands.Command.named(command).isEmpty()) {
+                    throw new IllegalArgumentException("Unknown command " + command
+                            + "; use list, check, notices, komets, heap, download, projects, kb-draft, kb-new, kb-remote-draft, kb-remote,"
+                            + " ws-new, ws-add, ws-remove, changes-remote-check, changes-remote, preferences-remote-check,"
+                            + " preferences-remote, preferences-send, authors,"
+                            + " dashboard-latest, self-update, " + WindowCommands.WORDS);
+                }
+                WindowCommands.run(command, List.of(args).subList(1, args.length), out, WindowCommands.Context.current(settings));
+            }
         }
     }
 
@@ -360,7 +371,8 @@ public final class DashboardCommand {
                 Path.of(System.getProperty("user.home")), settings.installLocation()));
         out.printf("%d Komet versions%n", komets.size());
         for (KometInstallation komet : komets) {
-            out.printf("%-14s %s%n", komet.version(), komet.bundle());
+            out.printf("%-14s %s%s%n", komet.version(), komet.bundle(),
+                    komet.builtHere() ? "  (" + KometInstallation.BUILT_HERE_LABEL + ")" : "");
         }
     }
 
