@@ -490,7 +490,7 @@ class WindowCommandsTest {
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessage("Asked a Komet that is not installed on pizza-own, process " + pid + " to quit. It is still running"
                             + " after 1 second. It may be showing a question in a window of its own, and it quits when that is"
-                            + " answered. Nothing more was sent.");
+                            + " answered. Nothing more was sent.\n" + KometQuit.signalOffer());
             assertThat(asked).hasSize(1);
             assertThat(stand.process().isAlive()).as("no signal is sent to a Komet that stays open").isTrue();
             assertThat(said()).isEmpty();
@@ -498,12 +498,71 @@ class WindowCommandsTest {
     }
 
     @Test
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = "Windows gives no command line of another process")
+    void quitSendsTheTerminateSignalOnlyWhenTheCommandSaysSoAndWritesTheThreadsFirst() throws Exception {
+        Path store = store("pizza-hung");
+        // The stand-in's command line names where it writes its logs, as Komet's does, under a home of the test's own.
+        Path configuration = dir.resolve("image").resolve("conf").resolve("log4j2.xml");
+        write(configuration, KometLogsTest.configuration("${sys:user.home}/Solor/komet/logs"));
+        Path kometLogs = dir.resolve("home").resolve("Solor").resolve("komet").resolve("logs");
+        // Its output goes to a file in the dashboard's log folder, as a Komet's does that the dashboard started.
+        Path log = dir.resolve("logs").resolve("komet-pizza-hung-20261204-171400.log");
+        try (RunningKometsTest.Stand stand = RunningKometsTest.Stand.start(dir, store,
+                List.of(RunningKomets.option("a Komet that does not answer"), "-Duser.home=" + dir.resolve("home"),
+                        KometLogs.CONFIGURATION_OPTION + configuration), Optional.of(log))) {
+            String pid = Long.toString(stand.process().pid());
+            String named = "a Komet that is not installed on pizza-hung, process " + pid;
+            // A Komet whose window no longer answers takes the request and stays open.
+            quit = new KometQuit.Means(Optional.of(process -> KometQuit.Asked.ASKED), java.time.Duration.ofSeconds(1));
+
+            assertThatThrownBy(() -> WindowCommands.run("quit", List.of(pid), out, context(IDLE)))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageStartingWith("Asked " + named + " to quit. It is still running after 1 second.")
+                    .hasMessageEndingWith("Nothing more was sent.\n" + KometQuit.signalOffer());
+            assertThat(stand.process().isAlive()).as("no signal without the word that asks for it").isTrue();
+            assertThat(kometLogs).as("and no stack trace").doesNotExist();
+
+            quit = new KometQuit.Means(Optional.of(process -> KometQuit.Asked.ASKED), java.time.Duration.ofSeconds(2));
+            assertThat(WindowCommands.run("quit", List.of(pid, "signal=terminate", "threads=both"), out, context(IDLE))).isTrue();
+
+            List<String> lines = said().lines().toList();
+            assertThat(lines.getFirst()).startsWith("Asked " + named + " to quit. It is still running after 2 seconds.");
+            assertThat(lines.get(1)).startsWith("A stack trace of Komet's threads is beside Komet's logs: " + kometLogs);
+            assertThat(lines.get(2)).startsWith("A stack trace of Komet's threads is in the dashboard's log folder: "
+                    + dir.resolve("logs").resolve(KometThreads.FILE_PREFIX + "pizza-hung-"));
+            assertThat(lines.getLast()).isEqualTo("Sent the terminate signal to " + named + ". It ended.");
+            assertThat(stand.process().isAlive()).isFalse();
+            try (java.util.stream.Stream<Path> files = Files.list(kometLogs)) {
+                Path beside = files.filter(file -> file.getFileName().toString().endsWith(KometThreads.KOMET_SUFFIX)).findFirst()
+                        .orElseThrow();
+                assertThat(Files.readString(beside)).as("a file of its own beside the stand-in's logs").contains(KometThreads.HEADING)
+                        .contains("\"main\"").startsWith("What the threads of Komet's process " + pid + " were doing");
+            }
+            try (java.util.stream.Stream<Path> files = Files.list(dir.resolve("logs"))) {
+                Path own = files.filter(file -> file.getFileName().toString().startsWith(KometThreads.FILE_PREFIX)).findFirst()
+                        .orElseThrow();
+                assertThat(Files.readString(own)).as("and one in the dashboard's log folder").contains(KometThreads.HEADING)
+                        .contains("\"main\"");
+            }
+        }
+    }
+
+    @Test
     void quitTakesTheProcessOfAKometThatIsRunning() {
         assertThatThrownBy(() -> WindowCommands.run("quit", List.of(), out, context(IDLE)))
-                .isInstanceOf(IllegalArgumentException.class).hasMessage("quit <process> [for=none]");
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("quit <process> [for=none] [signal=terminate] [threads=komet|dashboard|both|none]");
         assertThatThrownBy(() -> WindowCommands.run("quit", List.of("pizza-kb"), out, context(IDLE)))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("quit <process> [for=none]. The process is the number that running prints.");
+                .hasMessage(WindowCommands.Command.QUIT.usage() + ". The process is the number that running prints.");
+        assertThatThrownBy(() -> WindowCommands.run("quit", List.of("12", "signal=kill"), out, context(IDLE)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("signal=kill is not understood. Write signal=terminate.");
+        assertThatThrownBy(() -> WindowCommands.run("quit", List.of("12", "threads=both"), out, context(IDLE)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("threads= goes with signal=terminate. It says where Komet's threads are written before the signal.");
+        assertThatThrownBy(() -> WindowCommands.run("quit", List.of("12", "signal=terminate", "threads=everywhere"), out, context(IDLE)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("threads=everywhere is not understood. Write threads=komet,"
+                        + " threads=dashboard, threads=both or threads=none.");
         assertThatThrownBy(() -> WindowCommands.run("quit", List.of("12", "for=all"), out, context(IDLE)))
                 .isInstanceOf(IllegalArgumentException.class).hasMessage("for=all is not understood. Write for=none.");
         // This test's own process is running, and it is no Komet.

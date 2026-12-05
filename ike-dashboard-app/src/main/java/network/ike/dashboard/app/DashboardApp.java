@@ -174,6 +174,18 @@ public final class DashboardApp extends Application {
     @Override
     public void start(Stage stage) {
         settings = DashboardSettings.current();
+        // The dashboard's own log: what the window does and what goes wrong (IKE-Network/ike-issues#1438).
+        DashboardLog.start(settings.logFolder(), DashboardLog.WINDOW);
+        DashboardLog.info("The window opened, on Java " + Runtime.version() + ".");
+        Thread.UncaughtExceptionHandler before = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread, thrown) -> {
+            DashboardLog.error("Something went wrong in the thread " + thread.getName() + ".", thrown);
+            if (before != null) {
+                before.uncaughtException(thread, thrown);
+            } else {
+                thrown.printStackTrace();
+            }
+        });
         history = OpenHistory.current();
         DashboardPreferences preferences = DashboardPreferences.current();
         heapPreferences = preferences.node(DashboardPreferences.Node.HEAP);
@@ -331,12 +343,45 @@ public final class DashboardApp extends Application {
                 return;
             }
             readRunning();
-            Platform.runLater(() -> view.showQuitOutcome(outcome));
+            boolean running = outcome.state() == KometQuit.State.STILL_RUNNING || outcome.state() == KometQuit.State.NOT_ASKED;
+            Platform.runLater(() -> {
+                if (running && KometQuit.signalSupported()) {
+                    // The window asks before the signal, and the signal is sent only on that yes (#1438).
+                    view.askSignal(row, outcome, threads -> terminateKomet(row, threads));
+                } else if (outcome.state() == KometQuit.State.STILL_RUNNING) {
+                    view.showQuitOutcome(new KometQuit.Outcome(outcome.state(), outcome.text() + " " + KometQuit.NOTHING_MORE));
+                } else {
+                    view.showQuitOutcome(outcome);
+                }
+            });
+        });
+    }
+
+    /**
+     * Sends the terminate signal to a Komet that was asked to quit and is still running, after the stack
+     * trace the person chose, off the JavaFX thread. The list is read again when the wait ends.
+     */
+    private void terminateKomet(RunningKomets.Row row, KometThreads.Where threads) {
+        String folder = row.folderText(settings.solor());
+        DashboardLog.info("The person chose to send the terminate signal to " + KometQuit.named(row, folder)
+                + ", with a stack trace: " + threads.shown() + ".");
+        view.setMessage("Sending the terminate signal to " + KometQuit.named(row, folder) + " …");
+        files.submit(() -> {
+            KometQuit.Outcome outcome;
+            try {
+                outcome = KometQuit.terminate(row, folder, threads, settings.logFolder(), KometQuit.Means.current());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            readRunning();
+            Platform.runLater(() -> view.showSignalOutcome(outcome));
         });
     }
 
     @Override
     public void stop() {
+        DashboardLog.info("The window closed.");
         // The dashboard is the only handle on the service it started: stop it gently, so its store is closed.
         ServiceRun running = serviceRun;
         if (running != null && running.exitStatus().isEmpty()) {

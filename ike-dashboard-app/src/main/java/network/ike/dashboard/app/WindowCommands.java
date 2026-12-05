@@ -63,9 +63,12 @@ import java.util.stream.Collectors;
  *                                         it started, its memory, its process, its driver port when it has
  *                                         one, with no answer beside it when nothing answers there, and what
  *                                         it was started for
- * quit &lt;process&gt; [for=none]              ask a Komet of that list to quit, as its own Quit does, and wait
- *                                         for it to end; no signal is sent; for=none answers for a Komet
- *                                         that was started with no words for what it is for
+ * quit &lt;process&gt; [for=none] [signal=terminate] [threads=komet|dashboard|both|none]
+ *                                         ask a Komet of that list to quit, as its own Quit does, and wait
+ *                                         for it to end; for=none answers for a Komet that was started with
+ *                                         no words for what it is for; signal=terminate sends the terminate
+ *                                         signal to a Komet that is still running after the wait, and
+ *                                         threads= first writes what its threads are doing
  * </pre>
  *
  * <p>The window asks a question before some of these: whether to open a knowledge base that does not fit
@@ -97,7 +100,7 @@ final class WindowCommands {
         /** Lists the Komets that are running. */
         RUNNING("running", "running"),
         /** Asks a Komet that is running to quit. */
-        QUIT("quit", "quit <process> [for=none]");
+        QUIT("quit", "quit <process> [for=none] [signal=terminate] [threads=komet|dashboard|both|none]");
 
         private final String word;
         private final String usage;
@@ -310,14 +313,16 @@ final class WindowCommands {
         if (command.isEmpty()) {
             return false;
         }
+        // What a command that changes something replies is what the dashboard did, so it goes to its log too.
+        PrintStream said = DashboardLog.logging(out);
         switch (command.get()) {
-            case COPY -> copy(words, out, context);
-            case OPEN -> open(words, out, context);
-            case TRASH -> trash(words, out, context);
-            case KOMET_TRASH -> kometTrash(words, out, context);
-            case KOMET_INSTALL_FOLDER -> kometInstallFolder(words, out, context);
+            case COPY -> copy(words, said, context);
+            case OPEN -> open(words, said, context);
+            case TRASH -> trash(words, said, context);
+            case KOMET_TRASH -> kometTrash(words, said, context);
+            case KOMET_INSTALL_FOLDER -> kometInstallFolder(words, said, context);
             case RUNNING -> running(words, out, context);
-            case QUIT -> quit(words, out, context);
+            case QUIT -> quit(words, said, context);
         }
         return true;
     }
@@ -676,15 +681,29 @@ final class WindowCommands {
      * named by its process, which {@code open} gives in its reply and {@code running} in each line. The
      * window asks before it quits a Komet. A command asks nothing, so it refuses a Komet that was started
      * with no words for what it is for, which may be a person's own, until the command line answers.
+     *
+     * <p>For a Komet that is still running after the wait, the window asks whether to send the terminate
+     * signal, with a stack trace of Komet's threads first (KEC, 2026-12-04; IKE-Network/ike-issues#1438).
+     * The command refuses, and its refusal contains the words that answer: {@code signal=terminate}, and
+     * {@code threads=} with the place the stack trace goes.
      */
     private static void quit(List<String> words, PrintStream out, Context context) throws IOException, InterruptedException {
-        Given given = Given.of(words, "for");
+        Given given = Given.of(words, "for", "signal", "threads");
         if (given.plain().size() != 1) {
             throw new IllegalArgumentException(Command.QUIT.usage());
         }
         given.value("for").filter(word -> !word.equalsIgnoreCase(NO_PURPOSE)).ifPresent(word -> {
             throw new IllegalArgumentException("for=" + word + " is not understood. Write for=" + NO_PURPOSE + ".");
         });
+        given.value("signal").filter(word -> !word.equalsIgnoreCase(TERMINATE)).ifPresent(word -> {
+            throw new IllegalArgumentException("signal=" + word + " is not understood. Write signal=" + TERMINATE + ".");
+        });
+        boolean signal = given.value("signal").isPresent();
+        Optional<KometThreads.Where> threads = given.value("threads").map(KometThreads.Where::of);
+        if (threads.isPresent() && !signal) {
+            throw new IllegalArgumentException("threads= goes with signal=" + TERMINATE
+                    + ". It says where Komet's threads are written before the signal.");
+        }
         long pid;
         try {
             pid = Long.parseLong(given.plain().getFirst());
@@ -702,11 +721,27 @@ final class WindowCommands {
                     + " It was not asked to quit. Added to the command, for=" + NO_PURPOSE + " asks it all the same.");
         }
         KometQuit.Outcome outcome = KometQuit.quit(row, folder, context.quit());
-        if (outcome.state() != KometQuit.State.ENDED) {
-            throw new IllegalStateException(outcome.text());
+        switch (outcome.state()) {
+            case ENDED -> out.println(outcome.text());
+            case REFUSED -> throw new IllegalStateException(outcome.text());
+            case STILL_RUNNING, NOT_ASKED -> {
+                if (!signal) {
+                    // Where the window asks about the signal, the refusal has the words that answer.
+                    throw new IllegalStateException(outcome.text() + " " + KometQuit.NOTHING_MORE + "\n" + KometQuit.signalOffer());
+                }
+                out.println(outcome.text());
+                KometQuit.Outcome end = KometQuit.terminate(row, folder, threads.orElse(KometThreads.Where.NONE),
+                        context.settings().logFolder(), context.quit());
+                if (end.state() != KometQuit.State.ENDED) {
+                    throw new IllegalStateException(end.text());
+                }
+                out.println(end.text());
+            }
         }
-        out.println(outcome.text());
     }
+
+    /** The word that has {@code quit} send the terminate signal to a Komet that is still running after the wait. */
+    static final String TERMINATE = "terminate";
 
     /**
      * The folder of the knowledge-base folder a word names: by its name there, or by its path.

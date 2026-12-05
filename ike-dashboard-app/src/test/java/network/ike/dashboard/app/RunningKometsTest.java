@@ -212,11 +212,38 @@ class RunningKometsTest {
          * @throws InterruptedException if the wait for it is interrupted
          */
         static Stand start(Path dir, Path store, List<String> options) throws IOException, InterruptedException {
+            return start(dir, store, options, Optional.empty());
+        }
+
+        /**
+         * Starts the process with its output sent to a log, as the dashboard sends a Komet's.
+         *
+         * @param dir     a folder of the test's own
+         * @param store   the folder its command line names
+         * @param options the options on its command line, before its program; {@code -Dstays=true} makes a
+         *                process that the terminate signal does not end
+         * @param log     the file its output goes to, or empty when the test reads its output itself
+         * @return the process, once it is among the Komets that are running
+         * @throws IOException          if it cannot be started
+         * @throws InterruptedException if the wait for it is interrupted
+         */
+        static Stand start(Path dir, Path store, List<String> options, Optional<Path> log)
+                throws IOException, InterruptedException {
             // The folder's name puts Komet's module on the command line, as Komet's own launcher does.
             Path source = Files.createDirectories(dir.resolve(KometInstallation.BUNDLE_IDENTIFIER)).resolve("Waits.java");
             Files.writeString(source, """
                     public class Waits {
                         public static void main(String[] args) throws Exception {
+                            if (Boolean.getBoolean("stays")) {
+                                // A program whose step at a shutdown never ends is not ended by the terminate signal.
+                                Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                                    try {
+                                        Thread.sleep(Long.MAX_VALUE);
+                                    } catch (InterruptedException e) {
+                                        Thread.currentThread().interrupt();
+                                    }
+                                }));
+                            }
                             System.out.println("waiting");
                             System.in.read();
                         }
@@ -225,7 +252,12 @@ class RunningKometsTest {
             List<String> command = new java.util.ArrayList<>(List.of(java().toString(), "-Xmx64m"));
             command.addAll(options);
             command.addAll(List.of(source.toString(), "--kb=" + store));
-            Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
+            ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true);
+            if (log.isPresent()) {
+                Files.createDirectories(log.get().getParent());
+                builder.redirectOutput(log.get().toFile());
+            }
+            Process process = builder.start();
             Stand stand = new Stand(process);
             Instant patience = Instant.now().plus(Duration.ofSeconds(30));
             while (stand.found().isEmpty() && process.isAlive() && Instant.now().isBefore(patience)) {
@@ -235,6 +267,17 @@ class RunningKometsTest {
                 stand.close();
                 throw new IllegalStateException("The process was not found among the Komets that are running: "
                         + new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            }
+            // The program has started once it says so: a signal sent before then meets a launcher that is still
+            // compiling it, and not the program.
+            if (log.isPresent()) {
+                while (!Files.readString(log.get()).contains("waiting") && process.isAlive() && Instant.now().isBefore(patience)) {
+                    Thread.sleep(50);
+                }
+            } else {
+                for (int read = process.getInputStream().read(); read != '\n' && read != -1; ) {
+                    read = process.getInputStream().read();
+                }
             }
             return stand;
         }

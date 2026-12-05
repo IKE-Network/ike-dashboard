@@ -59,7 +59,7 @@ class KometQuitTest {
             assertThat(outcome.state()).isEqualTo(KometQuit.State.STILL_RUNNING);
             assertThat(outcome.text()).isEqualTo("Asked a Komet that is not installed on pizza-trial, process " + stand.process().pid()
                     + " to quit. It is still running after 1 second. It may be showing a question in a window of its own, and it"
-                    + " quits when that is answered. Nothing more was sent.");
+                    + " quits when that is answered.");
             assertThat(stand.process().isAlive()).as("the dashboard never ends a Komet itself").isTrue();
         }
     }
@@ -71,11 +71,11 @@ class KometQuitTest {
             String named = "a Komet that is not installed on pizza-trial, process " + stand.process().pid();
 
             assertThat(KometQuit.quit(stand.row(), "pizza-trial", new KometQuit.Means(Optional.empty(), Duration.ofSeconds(1))))
-                    .isEqualTo(new KometQuit.Outcome(KometQuit.State.REFUSED, "The dashboard asks a Komet to quit through macOS."
+                    .isEqualTo(new KometQuit.Outcome(KometQuit.State.NOT_ASKED, "The dashboard asks a Komet to quit through macOS."
                             + " On this system, quit " + named + " in its own window."));
             assertThat(KometQuit.quit(stand.row(), "pizza-trial",
                     new KometQuit.Means(Optional.of(process -> KometQuit.Asked.NOT_AN_APPLICATION), Duration.ofSeconds(1))))
-                    .isEqualTo(new KometQuit.Outcome(KometQuit.State.REFUSED, "The system does not list " + named
+                    .isEqualTo(new KometQuit.Outcome(KometQuit.State.NOT_ASKED, "The system does not list " + named
                             + " as an application, so it cannot be asked to quit. Quit it in its own window."));
             assertThat(stand.process().isAlive()).isTrue();
         }
@@ -113,9 +113,83 @@ class KometQuitTest {
 
             KometQuit.Outcome outcome = KometQuit.quit(stand.row(), "pizza-trial", means);
 
-            assertThat(outcome.state()).isEqualTo(KometQuit.State.REFUSED);
+            assertThat(outcome.state()).isEqualTo(KometQuit.State.NOT_ASKED);
             assertThat(outcome.text()).endsWith("Quit it in its own window.");
             assertThat(stand.process().isAlive()).isTrue();
+        }
+    }
+
+    @Test
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = WINDOWS)
+    void theTerminateSignalEndsAKometThatStayedOpenAfterItWasAsked() throws Exception {
+        try (RunningKometsTest.Stand stand = RunningKometsTest.Stand.start(dir, dir.resolve("pizza-hung"), List.of())) {
+            long pid = stand.process().pid();
+            KometQuit.Means means = new KometQuit.Means(Optional.of(process -> KometQuit.Asked.ASKED), Duration.ofSeconds(1));
+            assertThat(KometQuit.quit(stand.row(), "pizza-hung", means).state()).isEqualTo(KometQuit.State.STILL_RUNNING);
+            assertThat(stand.process().isAlive()).as("asking sends no signal").isTrue();
+
+            KometQuit.Outcome outcome = KometQuit.terminate(stand.row(), "pizza-hung", KometThreads.Where.NONE, dir.resolve("logs"),
+                    new KometQuit.Means(Optional.empty(), Duration.ofSeconds(20)));
+
+            assertThat(outcome).isEqualTo(new KometQuit.Outcome(KometQuit.State.ENDED,
+                    "Sent the terminate signal to a Komet that is not installed on pizza-hung, process " + pid + ". It ended."));
+            assertThat(stand.process().isAlive()).isFalse();
+            assertThat(dir.resolve("logs")).as("no stack trace was asked for").doesNotExist();
+        }
+    }
+
+    @Test
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = WINDOWS)
+    void aKometThatTheTerminateSignalDoesNotEndIsLeftRunningAndSentNothingStronger() throws Exception {
+        // A program whose step at a shutdown never ends takes the signal and runs on.
+        RunningKometsTest.Stand stand = RunningKometsTest.Stand.start(dir, dir.resolve("pizza-hung"), List.of("-Dstays=true"));
+        try {
+            KometQuit.Outcome outcome = KometQuit.terminate(stand.row(), "pizza-hung", KometThreads.Where.NONE, dir.resolve("logs"),
+                    new KometQuit.Means(Optional.empty(), Duration.ofSeconds(2)));
+
+            assertThat(outcome).isEqualTo(new KometQuit.Outcome(KometQuit.State.STILL_RUNNING,
+                    "Sent the terminate signal to a Komet that is not installed on pizza-hung, process " + stand.process().pid()
+                            + ". It is still running after 2 seconds. It may still be closing the knowledge base."
+                            + " Nothing more was sent."));
+            assertThat(stand.process().isAlive()).as("the dashboard sends nothing stronger than the terminate signal").isTrue();
+        } finally {
+            stand.process().destroyForcibly();           // this test's own process, which opened nothing
+        }
+    }
+
+    @Test
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = WINDOWS)
+    void aKometThatEndedByItselfIsSentNoSignal() throws Exception {
+        RunningKomets.Row row;
+        long pid;
+        try (RunningKometsTest.Stand stand = RunningKometsTest.Stand.start(dir, dir.resolve("pizza-hung"), List.of())) {
+            row = stand.row();
+            pid = stand.process().pid();
+        }
+
+        KometQuit.Outcome outcome = KometQuit.terminate(row, "pizza-hung", KometThreads.Where.BOTH, dir.resolve("logs"),
+                new KometQuit.Means(Optional.empty(), Duration.ofSeconds(1)));
+
+        assertThat(outcome).isEqualTo(new KometQuit.Outcome(KometQuit.State.ENDED,
+                "Process " + pid + " is not running any more. Komet ended by itself, and no signal was sent."));
+        assertThat(dir.resolve("logs")).doesNotExist();
+    }
+
+    @Test
+    void theQuestionAboutTheSignalSaysWhatItLosesAndTheCommandsRefusalHasTheWordsThatAnswer() {
+        assertThat(KometQuit.whatTheSignalDoes()).isEqualTo("The terminate signal lets Komet close the knowledge base, so what is"
+                + " saved in it is kept. Komet does not run its own Quit then. A journal that was made in this session is lost,"
+                + " with its windows, and Komet does not record which windows were open.");
+        assertThat(KometQuit.signalSupported()).as("Windows has no signal that lets a program close what it has open")
+                .isEqualTo(OperatingSystem.current() != OperatingSystem.WINDOWS);
+        if (KometQuit.signalSupported()) {
+            assertThat(KometQuit.signalOffer()).isEqualTo("Added to the command, signal=terminate sends the terminate signal after"
+                    + " the wait. " + KometQuit.whatTheSignalDoes() + " With it, threads=komet, threads=dashboard or threads=both"
+                    + " first writes what Komet's threads are doing to a file beside Komet's logs, in the dashboard's log folder,"
+                    + " or in both.");
+        } else {
+            assertThat(KometQuit.signalOffer()).isEqualTo("On this system the dashboard sends no signal, because it would end"
+                    + " Komet at once, without letting it close the knowledge base.");
         }
     }
 

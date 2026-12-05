@@ -207,6 +207,62 @@ class DashboardViewRunningTest {
     }
 
     @Test
+    void theWindowAsksBeforeTheTerminateSignalAndOffersAStackTraceOfKometsThreads() throws Exception {
+        KometQuit.Outcome stillRunning = new KometQuit.Outcome(KometQuit.State.STILL_RUNNING, "Asked Komet 26.1203.1802 on"
+                + " pizza-trial, process 47123 to quit. It is still running after 30 seconds. It may be showing a question in a"
+                + " window of its own, and it quits when that is answered.");
+        CompletableFuture<java.util.Map<String, Object>> seen = new CompletableFuture<>();
+        Platform.runLater(() -> {
+            try {
+                java.util.Map<String, Object> steps = new java.util.LinkedHashMap<>();
+                javafx.scene.control.Dialog<KometThreads.Where> dialog = DashboardView.signalDialog(TRIAL, "pizza-trial", stillRunning);
+                javafx.scene.control.DialogPane pane = dialog.getDialogPane();
+                pane.applyCss();
+                pane.layout();
+                steps.put("words", Words.of(pane));
+                @SuppressWarnings("unchecked")
+                javafx.scene.control.ChoiceBox<KometThreads.Where> threads =
+                        (javafx.scene.control.ChoiceBox<KometThreads.Where>) pane.lookup("#" + DashboardView.SIGNAL_THREADS_ID);
+                steps.put("places", threads.getItems().stream().map(KometThreads.Where::shown).toList());
+                steps.put("chosen at first", threads.getValue());
+                List<String> buttons = new java.util.ArrayList<>();
+                javafx.scene.control.ButtonType send = null;
+                javafx.scene.control.ButtonType leave = null;
+                for (javafx.scene.control.ButtonType type : pane.getButtonTypes()) {
+                    buttons.add(type.getText() + (((javafx.scene.control.Button) pane.lookupButton(type)).isDefaultButton()
+                            ? ", which Return presses" : ""));
+                    if (type.getButtonData() == javafx.scene.control.ButtonBar.ButtonData.OK_DONE) {
+                        send = type;
+                    } else {
+                        leave = type;
+                    }
+                }
+                steps.put("buttons", buttons);
+                threads.getSelectionModel().select(KometThreads.Where.BOTH);
+                steps.put("answer when sent", dialog.getResultConverter().call(send));
+                steps.put("answer when left running", String.valueOf(dialog.getResultConverter().call(leave)));
+                steps.put("drawn", pane.getScene().snapshot(null));
+                seen.complete(steps);
+            } catch (RuntimeException | AssertionError e) {
+                seen.completeExceptionally(e);
+            }
+        });
+
+        java.util.Map<String, Object> steps = seen.get(30, TimeUnit.SECONDS);
+        write((javafx.scene.image.WritableImage) steps.remove("drawn"), Path.of("target", "dashboard-quit-signal-question.png"));
+        assertThat(steps.get("words")).asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.list(String.class))
+                .contains("Send the terminate signal to Komet 26.1203.1802 on pizza-trial, process 47123?", stillRunning.text(),
+                        KometQuit.whatTheSignalDoes(), "A stack trace of Komet's threads, taken first",
+                        KometQuit.whatAStackTraceDoes());
+        assertThat(steps.get("places")).isEqualTo(List.of("None", "Beside Komet's logs", "Beside the dashboard's logs", "Beside both"));
+        assertThat(steps.get("chosen at first")).isEqualTo(KometThreads.Where.NONE);
+        assertThat(steps.get("buttons")).as("Return leaves the Komet running")
+                .isEqualTo(List.of("Leave it running, which Return presses", "Send the terminate signal"));
+        assertThat(steps.get("answer when sent")).isEqualTo(KometThreads.Where.BOTH);
+        assertThat(steps.get("answer when left running")).isEqualTo("null");
+    }
+
+    @Test
     void developerOptionsOfferTheUiDriverInTheOpenRow() throws Exception {
         CompletableFuture<java.util.Map<String, Object>> seen = new CompletableFuture<>();
         Platform.runLater(() -> {

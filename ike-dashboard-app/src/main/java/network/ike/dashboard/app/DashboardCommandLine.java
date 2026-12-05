@@ -45,6 +45,8 @@ public final class DashboardCommandLine {
      * @param args the command and its words
      */
     public static void main(String[] args) {
+        // A command's lines go to the dashboard's log, with the window's (IKE-Network/ike-issues#1438).
+        DashboardLog.start(DashboardSettings.current().logFolder(), DashboardLog.COMMAND);
         int status = run(args, System.err);
         if (status != 0) {
             System.exit(status);
@@ -60,13 +62,19 @@ public final class DashboardCommandLine {
      *         understood, {@value #FAILED} when it failed
      */
     static int run(String[] args, PrintStream err) {
+        String command = args.length == 0 ? "list" : String.join(" ", args);
+        DashboardLog.info("Command: " + command);
         try {
             DashboardCommand.main(args);
+            DashboardLog.info("Done: " + command);
             return 0;
         } catch (IllegalArgumentException | IllegalStateException | IOException e) {
-            err.println(e.getMessage() == null ? e.toString() : e.getMessage());
+            String reason = e.getMessage() == null ? e.toString() : e.getMessage();
+            DashboardLog.warn("Refused: " + command + "\n" + reason);
+            err.println(reason);
             return REFUSED;
         } catch (Exception e) {
+            DashboardLog.error("Failed: " + command, e);
             e.printStackTrace(err);
             return FAILED;
         }

@@ -210,6 +210,10 @@
                                              program's: the runtime, the preview option, the version. -->
                                         <argument>--add-launcher</argument>
                                         <argument>ike-dashboard=${project.build.directory}/jpackage/command-${dashboard.os}.properties</argument>
+                                        <!-- The third program, ike-dashboard-jcmd: the JDK's jcmd, which gives the
+                                             dashboard what a Komet's threads are doing (IKE-Network/ike-issues#1438). -->
+                                        <argument>--add-launcher</argument>
+                                        <argument>ike-dashboard-jcmd=${project.build.directory}/jpackage/jcmd-${dashboard.os}.properties</argument>
                                     </arguments>
                                 </configuration>
                             </execution>

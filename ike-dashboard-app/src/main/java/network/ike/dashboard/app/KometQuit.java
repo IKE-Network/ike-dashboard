@@ -30,14 +30,21 @@ import java.util.concurrent.TimeoutException;
  * including quit"; IKE-Network/ike-issues#1427): on a row of the window's Running list, and as the command
  * {@code quit}.
  *
- * <p>The dashboard <em>asks</em> a Komet to quit, as the Dock's Quit asks an application. Komet then runs
- * its own Quit, which saves its journals and their windows before it closes the knowledge base. The
- * dashboard never sends a terminate signal. That was tried on 2026-12-04 on a copy of a knowledge base: a
- * Komet ended by the signal closed its knowledge base whole, and a journal made in that session was not
- * listed afterwards. The same Komet, asked, kept the journal and reopened it with its window.
+ * <p>The dashboard first <em>asks</em> a Komet to quit, as the Dock's Quit asks an application. Komet then
+ * runs its own Quit, which saves its journals and their windows before it closes the knowledge base. A
+ * terminate signal does less. That was tried on 2026-12-04 on a copy of a knowledge base: a Komet ended by
+ * the signal closed its knowledge base whole, and a journal made in that session was not listed
+ * afterwards. The same Komet, asked, kept the journal and reopened it with its window.
  *
  * <p>A Komet that is showing a question in a window of its own does not quit until the question is
- * answered. The dashboard waits a set time, says that the Komet is still running, and sends nothing more.
+ * answered, and a Komet whose window no longer answers does not quit at all. The dashboard waits a set
+ * time. For a Komet that is still running then, it asks whether to send the terminate signal (KEC,
+ * 2026-12-04: "I think quit should ask if it should send a terminate signal, with an option to include a
+ * stack trace in the komet log, or in the dashboard log, or both"; IKE-Network/ike-issues#1438). The
+ * signal is sent only on that answer, and after the stack trace that was chosen ({@link KometThreads}).
+ * It lets Komet close the knowledge base: tried on 2026-12-04 on a Komet whose window thread was blocked,
+ * and on one whose window thread was busy, each ended about one second after the signal with its
+ * knowledge base whole. The dashboard sends nothing stronger.
  *
  * <p>A link is only ever a request to show something, so nothing a link asks for reaches this class.
  *
@@ -111,9 +118,11 @@ final class KometQuit {
     enum State {
         /** The Komet was asked and has ended. */
         ENDED,
-        /** The Komet was asked and is still running. */
+        /** The Komet was asked, or sent the terminate signal, and is still running. */
         STILL_RUNNING,
-        /** The Komet was not asked. */
+        /** The Komet is running and could not be asked: the system has no way, or lists no application for it. */
+        NOT_ASKED,
+        /** Nothing was done: the Komet is not running any more, or the signal cannot be sent here. */
         REFUSED
     }
 
@@ -144,23 +153,23 @@ final class KometQuit {
             return new Outcome(State.REFUSED, "Process " + row.pid() + " is not a Komet that is running. It may have quit already.");
         }
         if (means.asker().isEmpty()) {
-            return new Outcome(State.REFUSED, "The dashboard asks a Komet to quit through macOS. On this system, quit "
+            return new Outcome(State.NOT_ASKED, "The dashboard asks a Komet to quit through macOS. On this system, quit "
                     + named + " in its own window.");
         }
         Asked asked;
         try {
             asked = means.asker().get().ask(row.pid());
         } catch (IOException e) {
-            return new Outcome(State.REFUSED, "Could not ask " + named + " to quit: " + e.getMessage()
+            return new Outcome(State.NOT_ASKED, "Could not ask " + named + " to quit: " + e.getMessage()
                     + ". Quit it in its own window.");
         }
         switch (asked) {
             case NOT_AN_APPLICATION -> {
-                return new Outcome(State.REFUSED, "The system does not list " + named
+                return new Outcome(State.NOT_ASKED, "The system does not list " + named
                         + " as an application, so it cannot be asked to quit. Quit it in its own window.");
             }
             case FAILED -> {
-                return new Outcome(State.REFUSED, "Could not ask " + named + " to quit. Quit it in its own window.");
+                return new Outcome(State.NOT_ASKED, "Could not ask " + named + " to quit. Quit it in its own window.");
             }
             case ASKED -> {
             }
@@ -170,13 +179,107 @@ final class KometQuit {
         } catch (TimeoutException e) {
             return new Outcome(State.STILL_RUNNING, "Asked " + named + " to quit. It is still running after "
                     + seconds(means.patience()) + ". It may be showing a question in a window of its own, and it quits when"
-                    + " that is answered. Nothing more was sent.");
+                    + " that is answered.");
         } catch (ExecutionException e) {
             // The wait itself failed; whether the process ended is read below.
         }
         return process.get().isAlive()
-                ? new Outcome(State.STILL_RUNNING, "Asked " + named + " to quit. It is still running. Nothing more was sent.")
+                ? new Outcome(State.STILL_RUNNING, "Asked " + named + " to quit. It is still running.")
                 : new Outcome(State.ENDED, "Quit " + named + ". It was asked to quit as its own Quit does, and it ended.");
+    }
+
+    /** What the dashboard says when it stops after asking: that it did no more than ask. */
+    static final String NOTHING_MORE = "Nothing more was sent.";
+
+    /**
+     * Whether the terminate signal on this system lets a program close what it has open. Windows has no
+     * such signal: what the JDK does there ends the program at once.
+     *
+     * @return {@code true} where the dashboard may send the signal
+     */
+    static boolean signalSupported() {
+        return ProcessHandle.current().supportsNormalTermination();
+    }
+
+    /**
+     * What the terminate signal does to a Komet and what it loses, as the trials of 2026-12-04 found: for the
+     * window's question, and for a command's refusal.
+     *
+     * @return the sentences
+     */
+    static String whatTheSignalDoes() {
+        return "The terminate signal lets Komet close the knowledge base, so what is saved in it is kept. Komet does not"
+                + " run its own Quit then. A journal that was made in this session is lost, with its windows, and Komet"
+                + " does not record which windows were open.";
+    }
+
+    /**
+     * What a stack trace can and cannot do, for the window's question.
+     *
+     * @return the sentences
+     */
+    static String whatAStackTraceDoes() {
+        return "A stack trace says what each of Komet's threads was doing. It is a file of its own: beside Komet's logs,"
+                + " in the folder that Komet's own configuration names, or in the dashboard's log folder, or in both.";
+    }
+
+    /**
+     * What a command adds to its refusal of a Komet that is still running: the words that answer the
+     * window's question about the terminate signal and the stack trace.
+     *
+     * @return the sentences
+     */
+    static String signalOffer() {
+        if (!signalSupported()) {
+            return "On this system the dashboard sends no signal, because it would end Komet at once, without letting it"
+                    + " close the knowledge base.";
+        }
+        return "Added to the command, signal=terminate sends the terminate signal after the wait. " + whatTheSignalDoes()
+                + " With it, threads=komet, threads=dashboard or threads=both first writes what Komet's threads are doing"
+                + " to a file beside Komet's logs, in the dashboard's log folder, or in both.";
+    }
+
+    /**
+     * Sends the terminate signal to a Komet that was asked to quit and is still running, after the stack
+     * trace that was chosen, and waits for the Komet to end. Nothing stronger is sent, whatever becomes of it.
+     *
+     * @param row       the Komet, as the Running list read it
+     * @param folder    the folder it has open, as a person reads it
+     * @param threads   where a stack trace of its threads goes first
+     * @param logFolder the dashboard's log folder
+     * @param means     how long the Komet is waited for
+     * @return how it ended, with what was done about the stack trace
+     * @throws InterruptedException if a wait is interrupted
+     */
+    static Outcome terminate(RunningKomets.Row row, String folder, KometThreads.Where threads, Path logFolder, Means means)
+            throws InterruptedException {
+        String named = named(row, folder);
+        Optional<ProcessHandle> process = ProcessHandle.of(row.pid()).filter(ProcessHandle::isAlive)
+                .filter(handle -> row.started().isEmpty() || handle.info().startInstant().equals(row.started()));
+        if (process.isEmpty()) {
+            return new Outcome(State.ENDED, "Process " + row.pid() + " is not running any more. Komet ended by itself, and no"
+                    + " signal was sent.");
+        }
+        if (!signalSupported()) {
+            return new Outcome(State.REFUSED, signalOffer() + " Quit " + named + " in its own window.");
+        }
+        java.util.List<String> said = new java.util.ArrayList<>(KometThreads.take(row, threads, logFolder).said());
+        if (!process.get().destroy()) {
+            said.add("The dashboard could not send the terminate signal to " + named + ".");
+            return new Outcome(State.REFUSED, String.join("\n", said));
+        }
+        try {
+            process.get().onExit().get(means.patience().toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException | ExecutionException e) {
+            // Whether the process ended is read below.
+        }
+        if (process.get().isAlive()) {
+            said.add("Sent the terminate signal to " + named + ". It is still running after " + seconds(means.patience())
+                    + ". It may still be closing the knowledge base. " + NOTHING_MORE);
+            return new Outcome(State.STILL_RUNNING, String.join("\n", said));
+        }
+        said.add("Sent the terminate signal to " + named + ". It ended.");
+        return new Outcome(State.ENDED, String.join("\n", said));
     }
 
     /**

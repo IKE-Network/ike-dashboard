@@ -700,6 +700,7 @@ public final class DashboardView extends BorderPane {
             setMessage(outcome.text());
             return;
         }
+        DashboardLog.warn(outcome.text());
         Alert alert = new Alert(Alert.AlertType.WARNING);
         alert.setTitle("Quit Komet");
         alert.setHeaderText(outcome.state() == KometQuit.State.STILL_RUNNING ? "Komet is still running"
@@ -933,6 +934,7 @@ public final class DashboardView extends BorderPane {
      * @param refusals the refusals ({@link StoreUpgrade#refusals})
      */
     public void showRefusals(String title, List<String> refusals) {
+        DashboardLog.warn(title + " did not start: " + String.join(" ", refusals));
         Alert alert = new Alert(Alert.AlertType.WARNING);
         alert.setTitle(title);
         alert.setHeaderText(title + " did not start");
@@ -1519,6 +1521,106 @@ public final class DashboardView extends BorderPane {
                     .filter(listed -> listed.path().toAbsolutePath().normalize().equals(path))
                     .map(KnowledgeBase::name).findFirst().orElseGet(() -> shownFolder(path));
         }).orElse(RunningKomets.NO_FOLDER);
+    }
+
+    /**
+     * Asks whether to send the terminate signal to a Komet that is still running after it was asked to quit,
+     * and where a stack trace of its threads goes first (KEC, 2026-12-04; IKE-Network/ike-issues#1438). The
+     * signal is sent only on the person's yes here.
+     *
+     * @param row     the Komet
+     * @param outcome how the request to quit ended
+     * @param send    sends the signal, given where the stack trace goes
+     */
+    void askSignal(RunningKomets.Row row, KometQuit.Outcome outcome, Consumer<KometThreads.Where> send) {
+        DashboardLog.warn(outcome.text());
+        javafx.scene.control.Dialog<KometThreads.Where> dialog = signalDialog(row, runningFolder(row), outcome);
+        if (getScene() != null) {
+            dialog.initOwner(getScene().getWindow());
+        }
+        dialog.showAndWait().ifPresent(send);
+    }
+
+    /** The id of the choice of where a stack trace goes, in the question about the terminate signal. */
+    static final String SIGNAL_THREADS_ID = "quit-signal-threads";
+
+    /**
+     * The dialog that asks about the terminate signal: what became of the request to quit, what the signal
+     * does and what it loses, and where a stack trace of Komet's threads goes first. Return leaves the Komet
+     * running.
+     *
+     * @param row     the Komet
+     * @param folder  its folder, as the Running list names it
+     * @param outcome how the request to quit ended
+     * @return the dialog, answering where the stack trace goes, or nothing when the Komet is left running
+     */
+    static javafx.scene.control.Dialog<KometThreads.Where> signalDialog(RunningKomets.Row row, String folder,
+                                                                         KometQuit.Outcome outcome) {
+        javafx.scene.control.Dialog<KometThreads.Where> dialog = new javafx.scene.control.Dialog<>();
+        dialog.setTitle("Quit Komet");
+        dialog.setHeaderText("Send the terminate signal to " + KometQuit.named(row, folder) + "?");
+        ButtonType leave = new ButtonType("Leave it running", ButtonBar.ButtonData.CANCEL_CLOSE);
+        ButtonType send = new ButtonType("Send the terminate signal", ButtonBar.ButtonData.OK_DONE);
+        dialog.getDialogPane().getButtonTypes().setAll(leave, send);
+        ((Button) dialog.getDialogPane().lookupButton(send)).setDefaultButton(false);
+        ((Button) dialog.getDialogPane().lookupButton(leave)).setDefaultButton(true);
+        SelectableText what = SelectableText.of(outcome.text(), SelectableText.DIALOG_WIDTH);
+        SelectableText signal = SelectableText.of(KometQuit.whatTheSignalDoes(), SelectableText.DIALOG_WIDTH);
+        ChoiceBox<KometThreads.Where> threads = new ChoiceBox<>();
+        threads.setId(SIGNAL_THREADS_ID);
+        threads.getItems().setAll(KometThreads.Where.values());
+        threads.setConverter(new javafx.util.StringConverter<>() {
+            @Override
+            public String toString(KometThreads.Where where) {
+                return where == null ? "" : where.shown();
+            }
+
+            @Override
+            public KometThreads.Where fromString(String text) {
+                return null;
+            }
+        });
+        threads.getSelectionModel().select(KometThreads.Where.NONE);
+        Label label = new Label("A stack trace of Komet's threads, taken first");
+        label.setMinWidth(Region.USE_PREF_SIZE);
+        HBox choice = new HBox(8, label, threads);
+        choice.setAlignment(Pos.CENTER_LEFT);
+        SelectableText trace = SelectableText.of(KometQuit.whatAStackTraceDoes(), SelectableText.DIALOG_WIDTH);
+        trace.setStyle(MUTED);
+        dialog.getDialogPane().setContent(new VBox(10, what, signal, choice, trace));
+        dialog.setResultConverter(button -> button == send ? threads.getValue() : null);
+        SelectableText.in(dialog);
+        return dialog;
+    }
+
+    /**
+     * Says what became of the terminate signal, in a dialog: where the stack trace is, and whether the Komet
+     * ended.
+     *
+     * @param outcome how the signal ended
+     */
+    void showSignalOutcome(KometQuit.Outcome outcome) {
+        if (outcome.state() == KometQuit.State.ENDED) {
+            DashboardLog.info(outcome.text());
+        } else {
+            DashboardLog.warn(outcome.text());
+        }
+        Alert alert = new Alert(outcome.state() == KometQuit.State.ENDED ? Alert.AlertType.INFORMATION : Alert.AlertType.WARNING);
+        alert.setTitle("Quit Komet");
+        alert.setHeaderText(switch (outcome.state()) {
+            case ENDED -> "Komet ended";
+            case STILL_RUNNING -> "Komet is still running";
+            case NOT_ASKED, REFUSED -> "The terminate signal was not sent";
+        });
+        alert.setContentText(outcome.text().replace("\n", "\n\n"));
+        if (getScene() != null) {
+            alert.initOwner(getScene().getWindow());
+        }
+        SelectableText.in(alert);
+        alert.show();
+        String last = outcome.text().lines().reduce((first, second) -> second).orElse("");
+        logged = last;                                   // the whole outcome is in the log already
+        message.setText(last);
     }
 
     /**
@@ -2642,7 +2744,15 @@ public final class DashboardView extends BorderPane {
      */
     public void setMessage(String text) {
         message.setText(text);
+        // What the footer says is what the window did, so it goes to the dashboard's log, once.
+        if (text != null && !text.equals(logged)) {
+            logged = text;
+            DashboardLog.info(text);
+        }
     }
+
+    /** The footer's line that was written to the dashboard's log last. */
+    private String logged = "";
 
     /**
      * The log of the Komet last started, which Show last log opens.

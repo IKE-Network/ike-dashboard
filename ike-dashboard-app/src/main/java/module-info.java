@@ -23,6 +23,7 @@ module network.ike.dashboard.app {
     requires java.net.http;
     requires jdk.management;
     requires java.prefs;
+    requires java.logging;
     requires java.xml;
     requires network.ike.dashboard.download;
     requires network.ike.dashboard.journal;

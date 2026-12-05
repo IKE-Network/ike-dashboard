@@ -179,6 +179,7 @@ ike-dashboard komet-trash 26.1016.346         # the Komet tab's Move to Trash…
 ike-dashboard komet-install-folder ~/ike-dev/ike-komet-wsr   # Install from a folder…
 ike-dashboard running                         # the Komet tab's Running list
 ike-dashboard quit 4711                       # the Running list's Quit…
+ike-dashboard quit 4711 signal=terminate threads=both   # … and the terminate signal, for a Komet that does not answer
 ```
 
 - A folder is one in the knowledge-base folder (`~/Solor`), by its name or its path. A command acts on
@@ -219,7 +220,7 @@ ike-dashboard quit 4711                       # the Running list's Quit…
 - The dashboard asks, as the Dock's Quit asks an application, and Komet runs its own Quit: it saves its
   journals and their windows, and it closes the knowledge base. Text that is typed into a form and not
   submitted is lost, as it is when a person chooses Quit in Komet.
-- The dashboard sends no terminate signal, ever. That was tried on 2026-12-04 on a copy of a knowledge
+- The dashboard sends no terminate signal by itself. That was tried on 2026-12-04 on a copy of a knowledge
   base: the knowledge base was closed whole, and a journal made in that session was not listed afterwards.
 - The window asks first, and names the Komet by its folder, its process, its start and what it was started
   for. A command asks nothing. `quit` refuses a Komet that was started with no words for what it is for,
@@ -228,7 +229,58 @@ ike-dashboard quit 4711                       # the Running list's Quit…
   quits when the question is answered. Until then `quit` ends with status 1, says that the Komet is still
   running, and sends nothing more.
 - The request goes through macOS. On another system the dashboard has no way to ask, and says so.
-- A link can never cause a Quit.
+- A link can never cause a Quit, or the signal below.
+
+#### A Komet that does not answer
+
+For a Komet that is still running after the wait, the dashboard asks whether to send the terminate signal,
+with the option of a stack trace of Komet's threads first (`IKE-Network/ike-issues#1438`).
+
+- The window asks in a dialog, where Return leaves the Komet running. A command asks nothing: the refusal
+  of `quit` contains the words that answer, `signal=terminate` and `threads=komet|dashboard|both|none`.
+  The stack trace says what each of Komet's threads was doing, and it is taken before the signal.
+  `quit <process> signal=terminate` still asks first and waits, and sends the signal only to a Komet that
+  is still running then.
+- The terminate signal lets Komet close the knowledge base, so what is saved in it is kept. Komet does not
+  run its own Quit then: a journal that was made in that session is lost, with its windows, and Komet does
+  not record which windows were open. Tried on 2026-12-04 on a Komet whose window thread was blocked, and
+  on one whose window thread was busy: each ended about one second after the signal, and its knowledge
+  base opened again with no error.
+- The dashboard sends nothing stronger. A Komet that is still running 30 seconds after the signal is
+  reported, and is left running. Windows has no signal that lets a program close what it has open, so the
+  dashboard sends none there.
+- The stack trace is a file of its own. `threads=komet` writes it beside Komet's logs, named as Komet names
+  its logs, by the time: `<time>-threads.log`. The dashboard reads where a Komet writes its logs from that
+  Komet's own configuration, the file that `-Dlog4j.configurationFile=` names on its command line, and
+  assumes no default. Komet removes what is in that folder after 30 days, the stack trace with its logs.
+- `threads=dashboard` writes it in the dashboard's log folder, as `komet-threads-<folder>-<time>.log`.
+  `threads=both` writes both files, and `threads=none`, or no `threads=`, takes no stack trace.
+- Where the dashboard cannot read where a Komet writes its logs, the file goes in the dashboard's log
+  folder, and the reply says so.
+- The dashboard gets the text of the threads from the JDK's `jcmd`: the one beside Komet's own `java`
+  when Komet's runtime has one, else its own. The installed dashboard has `jcmd` as a third program,
+  `ike-dashboard-jcmd`, because an installed Komet has none. A dashboard run from its classes uses the
+  `jcmd` of its JDK.
+- With no `jcmd` at all, the dashboard sends Komet the quit signal, on which a Java program writes its
+  threads to its own output and runs on. That output is a file in the dashboard's log folder for a Komet
+  that the dashboard started, and the dashboard takes the text from there. For any other Komet it writes
+  no stack trace, and the reply says so.
+
+### The dashboard's log
+
+The dashboard has a log of its own in its log folder, beside the console output of the Komets it starts
+(`IKE-Network/ike-issues#1438`): `~/Library/Logs/IKE Dashboard/dashboard-<yyyyMMdd>.log` on macOS.
+
+- It records what the dashboard does and what goes wrong, from the window and from the commands alike:
+  the window opening and closing, each line of the window's footer, each refusal, each command with how
+  it ended, the reply of a command that changes something, and anything that fails, with where.
+- A line is the time, the level, `window` or `command`, the process, and the words, as a line of Komet's
+  log is: `17:44:08,297 [INFO ] command 24051 - Command: quit 24031 signal=terminate threads=both`.
+- There is one file for each day, and every program of the dashboard adds its lines to it. Komet names a
+  log by the time it started. A command is a program that runs for a moment, so a file for each start
+  would be one for each command.
+- A file is removed 30 days after its day, as Komet removes its logs. Nothing else in the folder is
+  removed.
 
 ### Trial copies
 

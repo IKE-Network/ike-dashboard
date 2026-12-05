@@ -4,6 +4,6 @@
 --vendor "IKE Network"
 --description "Keeps Komet versions and knowledge bases current, and launches Komet on them"
 --module network.ike.dashboard.app/network.ike.dashboard.app.DashboardApp
---add-modules org.slf4j.jul
+--add-modules org.slf4j.jul,jdk.jcmd
 --java-options --enable-preview
 --java-options --enable-native-access=javafx.graphics
