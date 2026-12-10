@@ -158,6 +158,37 @@ class SelfUpdateTest {
     }
 
     @Test
+    void aBuildWithNoChecksumBesideItIsRefusedAndNothingIsLeftStaged(@TempDir Path folder) throws Exception {
+        windowsImage(folder.resolve("built/IKE Dashboard"), "26.1027.900");
+        Path zip = javaZip(folder.resolve("built"), folder.resolve("built.zip"));
+        serve("maven-metadata.xml", metadata("26.1027.900"));
+        serve("26.1027.900/ike-dashboard-app-26.1027.900-" + CLASSIFIER + ".zip", Files.readAllBytes(zip));
+        KometRelease release = SelfUpdate.newest(HttpClient.newHttpClient(), repository(), CLASSIFIER).orElseThrow();
+        SelfUpdate.Placement placement = windowsPlacement(folder);
+
+        assertThat(release.checksum()).as("Nexus keeps no .sha1 beside it").isEmpty();
+        assertThatThrownBy(() -> SelfUpdate.stage(HttpClient.newHttpClient(), release, placement,
+                folder.resolve("repository"), message -> { }, OperatingSystem.WINDOWS))
+                .hasMessage("Nexus published no checksum for the IKE Dashboard 26.1027.900;"
+                        + " the dashboard installs nothing it cannot check");
+        assertThat(placement.work().resolve("new")).doesNotExist();
+    }
+
+    @Test
+    void onWindowsADownloadThatDoesNotMatchItsChecksumIsRefusedAndNothingIsLeftStaged(@TempDir Path folder)
+            throws Exception {
+        windowsImage(folder.resolve("built/IKE Dashboard"), "26.1027.900");
+        Path zip = javaZip(folder.resolve("built"), folder.resolve("built.zip"));
+        KometRelease release = served("26.1027.900", Files.readAllBytes(zip), "0000000000000000000000000000000000000000");
+        SelfUpdate.Placement placement = windowsPlacement(folder);
+
+        assertThatThrownBy(() -> SelfUpdate.stage(HttpClient.newHttpClient(), release, placement,
+                folder.resolve("repository"), message -> { }, OperatingSystem.WINDOWS))
+                .hasMessageContaining("The download of the IKE Dashboard 26.1027.900 does not match its published sha1");
+        assertThat(placement.work().resolve("new")).doesNotExist();
+    }
+
+    @Test
     void anApplicationGatekeeperWouldNotOpenIsRefused(@TempDir Path folder) throws Exception {
         assumeTrue(Files.isExecutable(Path.of("/usr/bin/codesign")), "macOS");
         Path built = bundle(Files.createDirectories(folder.resolve("built")), "26.1025.2202");
@@ -332,6 +363,13 @@ class SelfUpdateTest {
     private SelfUpdate.Placement inPlace(Path folder) throws IOException {
         Path running = bundle(Files.createDirectories(folder.resolve("Applications")), "26.1025.2011");
         return new SelfUpdate.Placement(new SelfUpdate.Running(running, "26.1025.2011"), SelfUpdate.Location.IN_PLACE, running);
+    }
+
+    /** A Windows dashboard, running in place, that an update would replace. */
+    private static SelfUpdate.Placement windowsPlacement(Path folder) throws IOException {
+        Path running = windowsImage(folder.resolve("Local/IKE Dashboard"), "26.1026.1544");
+        return new SelfUpdate.Placement(new SelfUpdate.Running(running, "26.1026.1544"),
+                SelfUpdate.Location.IN_PLACE, running);
     }
 
     /** Serves a zip and its {@code .sha1} as Nexus does, and the release that names them. */

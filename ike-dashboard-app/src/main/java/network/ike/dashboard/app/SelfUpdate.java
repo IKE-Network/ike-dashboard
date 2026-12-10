@@ -38,7 +38,8 @@ import java.util.function.Consumer;
  * The dashboard updates itself (decision 2 of the {@code dev-ike-dashboard} topic: plain Java, settled
  * by KEC 2026-10-23). It finds the newest {@code network.ike.dashboard:ike-dashboard-app} zip on Nexus
  * as it finds Komet's, downloads it through the local repository, checks the {@code .sha1} Nexus keeps
- * beside it, and unpacks it with {@code ditto}. A file Java downloads carries no quarantine, so
+ * beside it, and unpacks it with {@code ditto}. A build with no {@code .sha1} beside it is refused: the
+ * dashboard installs nothing it cannot check. A file Java downloads carries no quarantine, so
  * Gatekeeper never assesses it unless asked: the dashboard asks, with {@code codesign} and
  * {@code spctl}, and installs nothing either refuses.
  *

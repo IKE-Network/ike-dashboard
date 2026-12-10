@@ -388,28 +388,31 @@ public final class KometInstaller {
     }
 
     /**
-     * Checks a download against the checksum its source published.
+     * Checks a download against the checksum its source published, and refuses one whose source
+     * published none: the dashboard installs nothing it cannot check.
      *
      * @param file    the download
      * @param release what it should be
-     * @throws IOException if it does not match
+     * @throws IOException if its source published no checksum, or it does not match
      */
     static void verify(Path file, KometRelease release) throws IOException {
         verify(file, release, "Komet " + release.version());
     }
 
     /**
-     * Checks a download against the checksum its source published.
+     * Checks a download against the checksum its source published, and refuses one whose source
+     * published none: the dashboard installs nothing it cannot check.
      *
      * @param file    the download
      * @param release what it should be
      * @param what    what it is, for the refusal
-     * @throws IOException if it does not match
+     * @throws IOException if its source published no checksum, or it does not match
      */
     static void verify(Path file, KometRelease release, String what) throws IOException {
         Optional<String> expected = release.checksum();
         if (expected.isEmpty()) {
-            return;
+            throw new IOException(release.source().label() + " published no checksum for " + what
+                    + "; the dashboard installs nothing it cannot check");
         }
         String[] parts = expected.get().split(":", 2);
         String algorithm = parts[0].equalsIgnoreCase("sha1") ? "SHA-1" : "SHA-256";
