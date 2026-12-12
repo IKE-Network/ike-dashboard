@@ -20,6 +20,8 @@ module network.ike.dashboard.app {
     exports network.ike.dashboard.app;
 
     requires javafx.controls;
+    // The standard menus, the macOS app menu and the About box (IKE-Network/ike-desktop).
+    requires network.ike.desktop;
     requires java.net.http;
     requires jdk.management;
     requires java.prefs;

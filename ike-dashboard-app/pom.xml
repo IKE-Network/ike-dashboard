@@ -24,6 +24,9 @@
         <!-- The JavaFX build Komet's working set is on (komet-bom): 27.0.1.1, for the security
              fixes made since the GA build (IKE-Network/ike-issues#1393). -->
         <javafx.version>27.0.1.1</javafx.version>
+        <!-- The standard menus, glyphs, Window menu and About box every IKE desktop application has
+             (IKE-Network/ike-issues#1464). It is built against the JavaFX version above: move them together. -->
+        <ike-desktop.version>3</ike-desktop.version>
         <openjfx-monocle.version>21.0.2-jpms</openjfx-monocle.version>
         <!-- The first ike-maven-plugin that notarizes an application bundle (signed-app). -->
         <ike-dashboard.notarize.version>271</ike-dashboard.notarize.version>
@@ -44,6 +47,12 @@
             <groupId>org.openjfx</groupId>
             <artifactId>javafx-controls</artifactId>
             <version>${javafx.version}</version>
+        </dependency>
+        <!-- The window's menu bar, the macOS app menu and the About box. -->
+        <dependency>
+            <groupId>network.ike.desktop</groupId>
+            <artifactId>ike-desktop</artifactId>
+            <version>${ike-desktop.version}</version>
         </dependency>
         <!-- The download code logs through SLF4J; the dashboard sends it to java.util.logging. -->
         <dependency>
@@ -322,6 +331,24 @@
                 <dashboard.app.folder>IKE Dashboard.app</dashboard.app.folder>
                 <dashboard.icon>${project.basedir}/src/main/jpackage-resources/mac/IKE Dashboard.icns</dashboard.icon>
             </properties>
+            <!-- On macOS ike-desktop puts About and Quit in the app menu through JavaFX's glass classes,
+                 which javafx:run opens to it here as the application's launcher does
+                 (src/main/jpackage/app-mac.args). Only on macOS: Windows and Linux have no
+                 com.sun.glass.ui.mac, and Java warns of a flag that names a package it has not got. -->
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.openjfx</groupId>
+                        <artifactId>javafx-maven-plugin</artifactId>
+                        <configuration>
+                            <options combine.children="append">
+                                <option>--add-exports=javafx.graphics/com.sun.glass.ui=network.ike.desktop</option>
+                                <option>--add-opens=javafx.graphics/com.sun.glass.ui.mac=network.ike.desktop</option>
+                            </options>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
         </profile>
         <profile>
             <id>windows</id>

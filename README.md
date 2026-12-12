@@ -510,6 +510,14 @@ Developer ID under the hardened runtime and notarizes and staples it (`ike:notar
 that needs the signing identity and the `notarytool` keychain profile, which the installer build's agent
 holds.
 
+The window has the menu bar every IKE desktop application has, from the library
+[ike-desktop](https://github.com/IKE-Network/ike-desktop): File, Edit, Window and Help, in the screen's menu
+bar on macOS and at the top of the window on Windows and Linux. On macOS, About IKE Dashboard and Quit are in
+the app menu, which the library reaches through JavaFX's glass classes; the macOS launcher gives it the two
+flags for that (`src/main/jpackage/app-mac.args`, and for `javafx:run` the POM's `mac` profile). Without them
+the dashboard still runs, with About in Help and Quit in File, and logs a warning. Windows and Linux get
+neither flag: they have no app menu, and Java warns of a flag that names a package the platform has not got.
+
 The installer is made from that application after the build, into `ike-dashboard-app/target/installer`:
 
 ```bash

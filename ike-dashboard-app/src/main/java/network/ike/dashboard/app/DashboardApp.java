@@ -17,14 +17,20 @@ package network.ike.dashboard.app;
 
 import javafx.application.Application;
 import javafx.application.Platform;
+import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.image.Image;
+import javafx.scene.layout.BorderPane;
 import javafx.stage.Stage;
 import network.ike.dashboard.download.RepositoryHttpClients;
+import network.ike.desktop.BuildInfo;
+import network.ike.desktop.DesktopApp;
+import network.ike.desktop.StandardMenus;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -47,6 +53,7 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.prefs.Preferences;
 
 /**
@@ -161,6 +168,39 @@ public final class DashboardApp extends Application {
         return icons;
     }
 
+    /** The page Help &gt; Getting started opens: where a person finds what IKE is and how to begin. */
+    static final URI GETTING_STARTED = URI.create("https://ike.network");
+
+    /**
+     * The dashboard as the standard menus of IKE's desktop applications know it: its name and icon, the
+     * version its launcher was given, which the About box shows, and the page Getting started opens. It has
+     * no Settings… of its own, and Quit closes its window as the window's close button does.
+     *
+     * @param open how the dashboard opens a page in the person's browser
+     * @return the application
+     */
+    static DesktopApp desktopApp(Consumer<URI> open) {
+        return DesktopApp.of("IKE Dashboard", BuildInfo.ofApplication(), GETTING_STARTED)
+                .withIcons(icons())
+                .withOpen(open);
+    }
+
+    /**
+     * Puts the window's content under the menu bar every IKE desktop application has: File, Edit, Window
+     * and Help. On macOS the menus are in the screen's menu bar, with About and Quit in the app menu named
+     * after the dashboard; on Windows and Linux they are at the top of the window.
+     *
+     * @param stage   the window
+     * @param app     the dashboard, from {@link #desktopApp}
+     * @param content what the window shows
+     * @return the root of the window's scene
+     */
+    static BorderPane underMenuBar(Stage stage, DesktopApp app, Node content) {
+        BorderPane window = new BorderPane(content);
+        window.setTop(StandardMenus.menuBar(stage, app).build());
+        return window;
+    }
+
     private static ThreadFactory daemon(String name) {
         AtomicInteger made = new AtomicInteger();
         return runnable -> {
@@ -256,7 +296,8 @@ public final class DashboardApp extends Application {
         wireService(preferences);
         stage.setTitle("IKE Dashboard");
         stage.getIcons().setAll(icons());
-        stage.setScene(new Scene(view, 1080, 640));
+        DesktopApp dashboard = desktopApp(page -> getHostServices().showDocument(page.toString()));
+        stage.setScene(new Scene(underMenuBar(stage, dashboard, view), 1080, 640));
         stage.show();
         placement = SelfUpdate.running().map(running -> SelfUpdate.place(running, Path.of(System.getProperty("user.home"))));
         view.setDashboard(placement.map(where -> new SelfUpdate.State(where, Optional.empty())));

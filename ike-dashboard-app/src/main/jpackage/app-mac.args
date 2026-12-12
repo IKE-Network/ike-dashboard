@@ -3,3 +3,5 @@
 --mac-app-category developer-tools
 --copyright "Copyright © 2026 IKE Network"
 --resource-dir "${project.basedir}/src/main/jpackage-resources/mac"
+--java-options --add-exports=javafx.graphics/com.sun.glass.ui=network.ike.desktop
+--java-options --add-opens=javafx.graphics/com.sun.glass.ui.mac=network.ike.desktop

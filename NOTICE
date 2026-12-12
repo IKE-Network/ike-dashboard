@@ -6,3 +6,11 @@ This product includes software developed by Integrated Knowledge Management
 on 2026-10-23 from the artifact-resolution module of Komet
 (https://github.com/ikmdev/komet), licensed under the Apache License, Version 2.0,
 and changed as that module's descriptor (module-info.java) records.
+
+This product includes IKE Desktop (https://github.com/IKE-Network/ike-desktop),
+Copyright 2026 IKE Network, licensed under the Apache License, Version 2.0.
+IKE Desktop includes software developed by Integrated Knowledge Management
+(https://ikm.dev): its standard menus, the glyphs beside their commands, the
+Window menu, the macOS app menu and the reading of what a build recorded were
+copied on 2026-12-11 from Komet Desktop (https://github.com/ikmdev/komet-desktop),
+licensed under the Apache License, Version 2.0, and changed.
