@@ -26,7 +26,7 @@
         <javafx.version>27.0.1.1</javafx.version>
         <!-- The standard menus, glyphs, Window menu and About box every IKE desktop application has
              (IKE-Network/ike-issues#1464). It is built against the JavaFX version above: move them together. -->
-        <ike-desktop.version>3</ike-desktop.version>
+        <ike-desktop.version>4</ike-desktop.version>
         <openjfx-monocle.version>21.0.2-jpms</openjfx-monocle.version>
         <!-- The first ike-maven-plugin that notarizes an application bundle (signed-app). -->
         <ike-dashboard.notarize.version>271</ike-dashboard.notarize.version>

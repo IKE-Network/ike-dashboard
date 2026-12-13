@@ -168,19 +168,17 @@ public final class DashboardApp extends Application {
         return icons;
     }
 
-    /** The page Help &gt; Getting started opens: where a person finds what IKE is and how to begin. */
-    static final URI GETTING_STARTED = URI.create("https://ike.network");
-
     /**
-     * The dashboard as the standard menus of IKE's desktop applications know it: its name and icon, the
-     * version its launcher was given, which the About box shows, and the page Getting started opens. It has
-     * no Settings… of its own, and Quit closes its window as the window's close button does.
+     * The dashboard as the standard menus of IKE's desktop applications know it: its name and icon, and the
+     * version its launcher was given, which the About box shows. It has no getting-started page, so Help has
+     * no Getting started; About the IKE Network, which every IKE application's Help has, opens the network's
+     * site. It has no Settings… of its own, and Quit closes its window as the window's close button does.
      *
      * @param open how the dashboard opens a page in the person's browser
      * @return the application
      */
     static DesktopApp desktopApp(Consumer<URI> open) {
-        return DesktopApp.of("IKE Dashboard", BuildInfo.ofApplication(), GETTING_STARTED)
+        return DesktopApp.of("IKE Dashboard", BuildInfo.ofApplication())
                 .withIcons(icons())
                 .withOpen(open);
     }

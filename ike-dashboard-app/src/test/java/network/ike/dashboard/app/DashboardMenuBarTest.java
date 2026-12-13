@@ -24,6 +24,7 @@ import javafx.scene.control.SeparatorMenuItem;
 import javafx.scene.layout.BorderPane;
 import javafx.stage.Stage;
 import network.ike.desktop.DesktopApp;
+import network.ike.desktop.StandardMenus;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -69,21 +70,22 @@ class DashboardMenuBarTest {
                 .containsExactly("File", "Edit", "Window", "Help");
         // The dashboard has no Settings… of its own.
         assertThat(commands(menuBar, "File")).containsExactly("Close Window", "Quit");
-        assertThat(commands(menuBar, "Help")).containsExactly("Getting started", "About IKE Dashboard");
+        // No Getting started: the dashboard has no page of its own to start from.
+        assertThat(commands(menuBar, "Help")).containsExactly("About the IKE Network", "About IKE Dashboard");
     }
 
     @Test
-    void gettingStartedOpensIkesPageTheWayTheDashboardOpensALink() throws Exception {
+    void aboutTheIkeNetworkOpensTheNetworksSiteTheWayTheDashboardOpensALink() throws Exception {
         List<URI> opened = new ArrayList<>();
         DesktopApp dashboard = onFx(() -> DashboardApp.desktopApp(opened::add));
         MenuBar menuBar = onFx(() -> (MenuBar) DashboardApp.underMenuBar(new Stage(), dashboard, new Label()).getTop());
 
         onFx(() -> {
-            item(menuBar, "Help", "Getting started").fire();
+            item(menuBar, "Help", "About the IKE Network").fire();
             return null;
         });
 
-        assertThat(opened).containsExactly(DashboardApp.GETTING_STARTED);
+        assertThat(opened).containsExactly(StandardMenus.IKE_NETWORK);
     }
 
     @Test
