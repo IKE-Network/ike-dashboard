@@ -179,9 +179,22 @@ public final class DashboardApp extends Application {
      * @return the application
      */
     static DesktopApp desktopApp(Consumer<URI> open) {
+        return desktopApp(open, List::of);
+    }
+
+    /**
+     * The dashboard as the standard menus know it, taking problem reports: Help has Report a Problem… and
+     * Reported Problems, for reports about the dashboard or about Komet, which say which Komets are installed.
+     *
+     * @param open   how the dashboard opens a page in the person's browser
+     * @param komets the Komets installed, as the dashboard last read them
+     * @return the application
+     */
+    static DesktopApp desktopApp(Consumer<URI> open, java.util.function.Supplier<List<KometInstallation>> komets) {
         return DesktopApp.of("IKE Dashboard", BuildInfo.ofApplication())
                 .withIcons(icons())
-                .withOpen(open);
+                .withOpen(open)
+                .withProblemReports(DashboardReports.settings(komets));
     }
 
     /**
@@ -304,7 +317,7 @@ public final class DashboardApp extends Application {
         wireService(preferences);
         stage.setTitle("IKE Dashboard");
         stage.getIcons().setAll(icons());
-        DesktopApp dashboard = desktopApp(page -> getHostServices().showDocument(page.toString()));
+        DesktopApp dashboard = desktopApp(page -> getHostServices().showDocument(page.toString()), () -> komets);
         stage.setScene(new Scene(underMenuBar(stage, dashboard, view), 1080, 640));
         stage.show();
         placement = SelfUpdate.running().map(running -> SelfUpdate.place(running, Path.of(System.getProperty("user.home"))));

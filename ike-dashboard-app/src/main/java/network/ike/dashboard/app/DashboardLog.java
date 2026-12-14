@@ -28,6 +28,9 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.List;
 import java.util.Optional;
 import java.util.logging.Handler;
 import java.util.logging.Level;
@@ -213,6 +216,45 @@ final class DashboardLog {
         }, true, StandardCharsets.UTF_8);
     }
 
+    /** How many of this program's warnings and errors are kept for a problem report. */
+    static final int RECENT_KEPT = 40;
+
+    private static final DateTimeFormatter RECENT_TIME = DateTimeFormatter.ofPattern("HH:mm:ss");
+    private static final Deque<String> RECENT = new ArrayDeque<>();
+
+    /**
+     * The warnings and errors this program wrote, the latest last: Help &gt; Report a Problem… offers to add
+     * them to a report, and the person chooses. Each is a line, with the first line of what was thrown.
+     *
+     * @return the lines
+     */
+    static List<String> recent() {
+        synchronized (RECENT) {
+            return List.copyOf(RECENT);
+        }
+    }
+
+    /** Keeps a warning or an error for {@link #recent()}, dropping the oldest past {@value #RECENT_KEPT}. */
+    private static void keepRecent(LocalDateTime now, String level, String message, Throwable thrown) {
+        String line = now.format(RECENT_TIME) + " " + level + " - " + Names.plain(message).strip()
+                + (thrown == null ? "" : " (" + thrown.getClass().getName()
+                + (thrown.getMessage() == null ? "" : ": " + thrown.getMessage().strip().lines().findFirst().orElse(""))
+                + ")");
+        synchronized (RECENT) {
+            RECENT.addLast(line);
+            while (RECENT.size() > RECENT_KEPT) {
+                RECENT.removeFirst();
+            }
+        }
+    }
+
+    /** Forgets the warnings and errors kept, for a test. */
+    static void forgetRecent() {
+        synchronized (RECENT) {
+            RECENT.clear();
+        }
+    }
+
     /** One line: the time, the level, the program and its process, and the message; then what was thrown. */
     private static void write(String level, String message, Throwable thrown) {
         Sink to = sink;
@@ -220,6 +262,9 @@ final class DashboardLog {
             return;
         }
         LocalDateTime now = LocalDateTime.now(to.clock());
+        if (!level.equals("INFO")) {
+            keepRecent(now, level, message, thrown);
+        }
         StringBuilder line = new StringBuilder();
         line.append(now.format(TIME)).append(" [").append(String.format("%-5s", level)).append("] ").append(to.source())
                 .append(' ').append(ProcessHandle.current().pid()).append(" - ").append(Names.plain(message).strip()).append('\n');

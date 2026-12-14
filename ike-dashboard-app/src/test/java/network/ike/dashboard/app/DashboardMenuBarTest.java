@@ -73,8 +73,8 @@ class DashboardMenuBarTest {
         // The dashboard has no Settings… of its own.
         assertThat(commands(menuBar, "File")).containsExactly("Close Window", "Quit");
         // No Getting started: the dashboard has no page of its own to start from. Its help book comes first.
-        assertThat(commands(menuBar, "Help"))
-                .containsExactly("Using the IKE Dashboard", "About the IKE Network", "About IKE Dashboard");
+        assertThat(commands(menuBar, "Help")).containsExactly("Using the IKE Dashboard", "Report a Problem…",
+                "Reported Problems", "About the IKE Network", "About IKE Dashboard");
     }
 
     @Test

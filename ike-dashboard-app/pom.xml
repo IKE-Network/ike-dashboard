@@ -25,8 +25,9 @@
              fixes made since the GA build (IKE-Network/ike-issues#1393). -->
         <javafx.version>27.0.1.1</javafx.version>
         <!-- The standard menus, glyphs, Window menu and About box every IKE desktop application has
-             (IKE-Network/ike-issues#1464). It is built against the JavaFX version above: move them together. -->
-        <ike-desktop.version>4</ike-desktop.version>
+             (IKE-Network/ike-issues#1464), with Help's Report a Problem… and Reported Problems
+             (IKE-Network/ike-issues#1473). It is built against the JavaFX version above: move them together. -->
+        <ike-desktop.version>5</ike-desktop.version>
         <!-- The dashboard's help book, "Using the IKE Dashboard", from ike-user-guide, where every IKE
              help topic is written (IKE-Network/ike-issues#1470). -->
         <ike-user-guide.version>1</ike-user-guide.version>
