@@ -518,6 +518,13 @@ flags for that (`src/main/jpackage/app-mac.args`, and for `javafx:run` the POM's
 the dashboard still runs, with About in Help and Quit in File, and logs a warning. Windows and Linux get
 neither flag: they have no app menu, and Java warns of a flag that names a package the platform has not got.
 
+Help opens the dashboard's help book, *Using the IKE Dashboard*, in the person's browser, from a copy the
+dashboard writes into its cache folder (`~/Library/Caches/IKE/IKE Dashboard/help/<version>` on macOS), so it
+opens at once and with no network. The book is written in
+[ike-user-guide](https://github.com/IKE-Network/ike-user-guide), never here: the build unpacks its one
+page, `network.ike.guides:ike-dashboard:<version>:html` (`ike-user-guide.version` in the app's POM), into
+the app's own classes, since a jar of no classes would be an automatic module, which jlink refuses.
+
 The installer is made from that application after the build, into `ike-dashboard-app/target/installer`:
 
 ```bash

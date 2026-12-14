@@ -25,6 +25,7 @@ import javafx.stage.Stage;
 import network.ike.dashboard.download.RepositoryHttpClients;
 import network.ike.desktop.BuildInfo;
 import network.ike.desktop.DesktopApp;
+import network.ike.desktop.HelpPage;
 import network.ike.desktop.StandardMenus;
 
 import java.io.IOException;
@@ -184,9 +185,16 @@ public final class DashboardApp extends Application {
     }
 
     /**
+     * The dashboard's help book, written in ike-user-guide and carried as one page that opens in the person's
+     * browser from a copy on their computer, with no network (IKE-Network/ike-issues#1470).
+     */
+    static final HelpPage HELP_BOOK = HelpPage.of("Using the IKE Dashboard", "ike-dashboard");
+
+    /**
      * Puts the window's content under the menu bar every IKE desktop application has: File, Edit, Window
-     * and Help. On macOS the menus are in the screen's menu bar, with About and Quit in the app menu named
-     * after the dashboard; on Windows and Linux they are at the top of the window.
+     * and Help, whose first command opens the dashboard's help book. On macOS the menus are in the screen's
+     * menu bar, with About and Quit in the app menu named after the dashboard; on Windows and Linux they are
+     * at the top of the window.
      *
      * @param stage   the window
      * @param app     the dashboard, from {@link #desktopApp}
@@ -195,7 +203,9 @@ public final class DashboardApp extends Application {
      */
     static BorderPane underMenuBar(Stage stage, DesktopApp app, Node content) {
         BorderPane window = new BorderPane(content);
-        window.setTop(StandardMenus.menuBar(stage, app).build());
+        window.setTop(StandardMenus.menuBar(stage, app)
+                .helpItems(HELP_BOOK.command(app).stream().toList())
+                .build());
         return window;
     }
 

@@ -27,6 +27,9 @@
         <!-- The standard menus, glyphs, Window menu and About box every IKE desktop application has
              (IKE-Network/ike-issues#1464). It is built against the JavaFX version above: move them together. -->
         <ike-desktop.version>4</ike-desktop.version>
+        <!-- The dashboard's help book, "Using the IKE Dashboard", from ike-user-guide, where every IKE
+             help topic is written (IKE-Network/ike-issues#1470). -->
+        <ike-user-guide.version>1</ike-user-guide.version>
         <openjfx-monocle.version>21.0.2-jpms</openjfx-monocle.version>
         <!-- The first ike-maven-plugin that notarizes an application bundle (signed-app). -->
         <ike-dashboard.notarize.version>271</ike-dashboard.notarize.version>
@@ -92,6 +95,36 @@
                         <option>--enable-native-access=javafx.graphics</option>
                     </options>
                 </configuration>
+            </plugin>
+            <!-- The help book's one page, unpacked into this module's own classes, where Help finds it at
+                 META-INF/help-html/ike-dashboard.html. Unpacked rather than a dependency: a jar with no
+                 classes would be an automatic module, which jlink refuses, and the application's runtime is
+                 linked. META-INF is no package, so the page is found from outside this module. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>help-book</id>
+                        <phase>generate-resources</phase>
+                        <goals>
+                            <goal>unpack</goal>
+                        </goals>
+                        <configuration>
+                            <artifactItems>
+                                <artifactItem>
+                                    <groupId>network.ike.guides</groupId>
+                                    <artifactId>ike-dashboard</artifactId>
+                                    <version>${ike-user-guide.version}</version>
+                                    <classifier>html</classifier>
+                                    <type>jar</type>
+                                    <includes>META-INF/help-html/**</includes>
+                                </artifactItem>
+                            </artifactItems>
+                            <outputDirectory>${project.build.outputDirectory}</outputDirectory>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
     </build>

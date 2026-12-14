@@ -28,7 +28,9 @@ import network.ike.desktop.StandardMenus;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.io.InputStream;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -70,8 +72,19 @@ class DashboardMenuBarTest {
                 .containsExactly("File", "Edit", "Window", "Help");
         // The dashboard has no Settings… of its own.
         assertThat(commands(menuBar, "File")).containsExactly("Close Window", "Quit");
-        // No Getting started: the dashboard has no page of its own to start from.
-        assertThat(commands(menuBar, "Help")).containsExactly("About the IKE Network", "About IKE Dashboard");
+        // No Getting started: the dashboard has no page of its own to start from. Its help book comes first.
+        assertThat(commands(menuBar, "Help"))
+                .containsExactly("Using the IKE Dashboard", "About the IKE Network", "About IKE Dashboard");
+    }
+
+    @Test
+    void theHelpBooksPageIsInTheDashboardsOwnClasses() throws Exception {
+        assertThat(DashboardApp.HELP_BOOK.present()).isTrue();
+        try (InputStream page = DashboardApp.class.getClassLoader().getResourceAsStream(DashboardApp.HELP_BOOK.resource())) {
+            assertThat(page).isNotNull();
+            assertThat(new String(page.readAllBytes(), StandardCharsets.UTF_8))
+                    .contains("<title>Using the IKE Dashboard</title>");
+        }
     }
 
     @Test
