@@ -174,12 +174,65 @@ class TinkarServiceTest {
 
         @SuppressWarnings("unchecked")
         List<String> words = (List<String>) shown.getFirst();
-        assertThat(words).contains("Tinkar Service", "Build", "Knowledge base", "REST port", "ike-starter-set-rocks",
+        assertThat(words).contains("Tinkar Service", "Run", "Knowledge base", "REST port", "ike-starter-set-rocks",
                 "solor-us-tinkar.sa");
         assertThat(words).as("a change-set zip is not a store the service opens").doesNotContain("changes.zip");
         assertThat(shown.subList(1, 4)).containsExactly(true, true, true);
         assertThat(asked).containsExactly(new ServicePane.StartRequest(builds.getFirst(), spined,
                 TinkarService.DEFAULT_REST_PORT, TinkarService.DEFAULT_GRPC_PORT));
+    }
+
+    @Test
+    void onlyStoresAProviderOpensAreRunNeverAChangeSetZipOrAnUnknownFolder() {
+        assertThat(TinkarService.runs(store("gudid", StoreKind.ROCKS, Map.of()))).isTrue();
+        assertThat(TinkarService.runs(store("snomed.sa", StoreKind.SPINED_64, Map.of()))).isTrue();
+        assertThat(TinkarService.runs(store("solor-us-tinkar.sa", StoreKind.SPINED_32, Map.of()))).isTrue();
+        assertThat(TinkarService.runs(store("gsrs-kb-unreasoned-pb.zip", StoreKind.CHANGE_SETS, Map.of()))).isFalse();
+        assertThat(TinkarService.runs(store("komet", StoreKind.UNKNOWN, Map.of()))).isFalse();
+        assertThat(TinkarService.runs(store("named.zip", StoreKind.CHANGE_SETS, Map.of(KnowledgeBase.OPEN_CONTROLLER, "Open Rocks KB"))))
+                .as("a zip is not opened in place, whatever its manifest names").isFalse();
+    }
+
+    @Test
+    void withNoFolderAndNothingDownloadedStartDownloadsTheNewestBuildOnNexusFirst() throws Exception {
+        KnowledgeBase gudid = store("SOLOR-GUDID-FULL-20250915 RocksKb", StoreKind.ROCKS, Map.of());
+        ServiceDownload.Offer offer = new ServiceDownload.Offer("1.0.5-SNAPSHOT", "1.0.5-20261217.151136-30",
+                java.net.URI.create("https://nexus.tinkar.org/repository/ike-public/dev/ikm/tinkar/tinkar-service/1.0.5-SNAPSHOT/"
+                        + "tinkar-service-1.0.5-20261217.151136-30.jar"),
+                Instant.parse("2026-12-17T15:11:36Z"), 131_280_053L, "9cf6fcf53f6de9fe8e2e800d2d7f9d27154e16fe");
+        List<ServicePane.DownloadStart> asked = new java.util.ArrayList<>();
+
+        List<Object> shown = onFx(() -> {
+            DashboardView view = new DashboardView();
+            new Scene(view, 1080, 640);
+            view.setUnmanaged(List.of(gudid));
+            view.showService();
+            ServicePane pane = view.service();
+            pane.setOnDownloadAndStart(asked::add);
+            pane.setBuilds(Optional.empty(), List.of(), Optional.empty(), TinkarService.Source.NONE, true);
+            pane.setNexus(Optional.of(offer), false, Optional.empty());
+            pane.setJdk(Optional.of(new TinkarService.Jdk(Path.of("/Library/Java/JavaVirtualMachines/zulu-27.jdk/Contents/Home"), 27)));
+            pane.setChosenStore(Optional.of(gudid.path()));
+            layout(view);
+            List<String> words = Words.of(pane);
+            boolean startable = !button(pane, "Download and Start").isDisable();
+            boolean downloadOffered = all(pane).stream().anyMatch(node -> node instanceof javafx.scene.control.Button button
+                    && "Download".equals(button.getText()));
+            javafx.scene.control.TitledPane own = all(pane).stream().filter(javafx.scene.control.TitledPane.class::isInstance)
+                    .map(javafx.scene.control.TitledPane.class::cast).findFirst().orElseThrow();
+            write(view.getScene().snapshot(null), Path.of("target", "dashboard-service-nexus.png"));
+            button(pane, "Download and Start").fire();
+            return List.of(words, startable, downloadOffered, own.getText(), own.isExpanded());
+        });
+
+        @SuppressWarnings("unchecked")
+        List<String> words = (List<String>) shown.getFirst();
+        assertThat(String.join(" ", words)).contains("Run", "None downloaded yet.",
+                "tinkar-service 1.0.5-SNAPSHOT, deployed");
+        assertThat(shown.subList(1, 5)).as("startable, Download offered, and the local build's section closed with no folder")
+                .containsExactly(true, true, "Local build", false);
+        assertThat(asked).containsExactly(new ServicePane.DownloadStart(offer, gudid, TinkarService.DEFAULT_REST_PORT,
+                TinkarService.DEFAULT_GRPC_PORT));
     }
 
     @Test

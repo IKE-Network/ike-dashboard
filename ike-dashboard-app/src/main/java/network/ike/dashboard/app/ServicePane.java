@@ -52,9 +52,10 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
- * The Service tab: runs a tinkar-service build on a store on this machine, for local development. The build is
- * chosen from a folder, usually a tinkar-service checkout, whose {@code target/} holds the jar its build made;
- * the store is any Komet opens, managed or not. One service runs at a time; Stop asks it to close its store
+ * The Service tab: runs a tinkar-service build on a store on this machine. The build is chosen from a folder,
+ * usually a tinkar-service checkout, whose {@code target/} holds the jar its build made; with no folder chosen, or
+ * none of its builds made, it is the newest build on Nexus, downloaded on request or by Start
+ * ({@link ServiceDownload}). The store is any Komet opens, managed or not. One service runs at a time; Stop asks it to close its store
  * first. It does no IO of its own beyond reading a running service's log; {@link DashboardApp} finds the builds
  * and the JDK and starts the process.
  */
@@ -74,10 +75,23 @@ public final class ServicePane extends javafx.scene.layout.BorderPane {
     public record StartRequest(TinkarService.Build build, KnowledgeBase store, int restPort, int grpcPort) {
     }
 
+    /**
+     * What Download and Start asks for: the newest build on Nexus, downloaded, then started on a store.
+     *
+     * @param offer    the build on Nexus
+     * @param store    the store
+     * @param restPort the REST port
+     * @param grpcPort the gRPC port
+     */
+    public record DownloadStart(ServiceDownload.Offer offer, KnowledgeBase store, int restPort, int grpcPort) {
+    }
+
     private final VBox box = new VBox(10);
     private final SelectableText folderText = SelectableText.of("");
     private final Button chooseFolder = new Button("Choose Folder…");
     private final Button rescan = new Button("↻");
+    private final Button useNexus = new Button("Use Nexus Build");
+    private final Button download = new Button("Download");
     private final ChoiceBox<TinkarService.Build> jar = new ChoiceBox<>();
     private final SelectableText jarFacts = SelectableText.of("");
     private final SelectableText jdkText = SelectableText.of("");
@@ -97,6 +111,19 @@ public final class ServicePane extends javafx.scene.layout.BorderPane {
     private final Timeline ticker = new Timeline(new KeyFrame(javafx.util.Duration.seconds(1), event -> showRun()));
 
     private Optional<Path> folder = Optional.empty();
+    /** Whether the builds listed are those downloaded from Nexus: no folder is chosen, or it holds no build. */
+    private boolean fromNexus;
+    /** The newest build on Nexus, once asked. */
+    private Optional<ServiceDownload.Offer> offer = Optional.empty();
+    /** Why Nexus could not be asked, if it could not. */
+    private Optional<String> offerProblem = Optional.empty();
+    /** Whether the newest build on Nexus is already downloaded. */
+    private boolean offerPlaced;
+    private boolean downloading;
+    /** The local build's section: open or closed as the person left it, else open when a folder is chosen. */
+    private final javafx.scene.control.TitledPane ownBuild = new javafx.scene.control.TitledPane();
+    private Optional<Boolean> ownBuildOpen = Optional.empty();
+    private boolean laying;
     private TinkarService.Source source = TinkarService.Source.NONE;
     private final SelectableText freshness = SelectableText.of("");
     private Optional<TinkarService.Jdk> jdk = Optional.empty();
@@ -111,6 +138,9 @@ public final class ServicePane extends javafx.scene.layout.BorderPane {
     private Consumer<Path> onJar = path -> { };
     private Consumer<Path> onStore = path -> { };
     private Consumer<StartRequest> onStart = request -> { };
+    private Consumer<DownloadStart> onDownloadAndStart = request -> { };
+    private Consumer<ServiceDownload.Offer> onDownload = chosen -> { };
+    private Runnable onUseNexus = () -> { };
     private Runnable onStop = () -> { };
     private Runnable onForceStop = () -> { };
     private Consumer<Path> onOpenFile = path -> { };
@@ -135,9 +165,19 @@ public final class ServicePane extends javafx.scene.layout.BorderPane {
             Optional.ofNullable(chooser.showDialog(getScene() == null ? null : getScene().getWindow()))
                     .ifPresent(chosen -> onFolder.accept(chosen.toPath()));
         });
-        rescan.setTooltip(new javafx.scene.control.Tooltip("Look in the folder again, after a build"));
+        rescan.setTooltip(new javafx.scene.control.Tooltip("Look again: in the folder, after a build, or on Nexus"));
         rescan.setAccessibleText("Look again");
         rescan.setOnAction(event -> onRescan.run());
+        useNexus.setTooltip(new javafx.scene.control.Tooltip("Forget the folder, and run the newest build on Nexus"));
+        useNexus.setOnAction(event -> onUseNexus.run());
+        download.setOnAction(event -> offer.ifPresent(onDownload));
+        ownBuild.setText("Local build");
+        ownBuild.setAnimated(false);
+        ownBuild.expandedProperty().addListener((observable, was, now) -> {
+            if (!laying) {
+                ownBuildOpen = Optional.of(now);
+            }
+        });
         chooseJdk.setOnAction(event -> {
             DirectoryChooser chooser = new DirectoryChooser();
             chooser.setTitle("Choose a JDK's home folder");
@@ -207,6 +247,21 @@ public final class ServicePane extends javafx.scene.layout.BorderPane {
      */
     public void setBuilds(Optional<Path> folder, List<TinkarService.Build> builds, Optional<Path> chosen,
                           TinkarService.Source source) {
+        setBuilds(folder, builds, chosen, source, false);
+    }
+
+    /**
+     * The folder chosen, and the builds to choose from: the folder's, or those downloaded from Nexus.
+     *
+     * @param folder    the folder, or empty when none is chosen
+     * @param builds    the builds, newest first
+     * @param chosen    the jar chosen last, chosen again when it is among them; else the newest
+     * @param source    what the folder holds: its branch, and when its source last changed
+     * @param fromNexus whether the builds are those downloaded from Nexus, the folder having none
+     */
+    public void setBuilds(Optional<Path> folder, List<TinkarService.Build> builds, Optional<Path> chosen,
+                          TinkarService.Source source, boolean fromNexus) {
+        this.fromNexus = fromNexus;
         this.folder = folder;
         this.source = source;
         filling = true;
@@ -223,12 +278,35 @@ public final class ServicePane extends javafx.scene.layout.BorderPane {
     }
 
     /**
-     * Looks in the folder again, as the tab does each time it is shown, so a build made meanwhile is seen.
+     * Looks in the folder again, as the tab does each time it is shown, so a build made meanwhile is seen; with no
+     * folder, asks Nexus again for its newest build.
      */
     public void rescan() {
-        if (folder.isPresent()) {
-            onRescan.run();
-        }
+        onRescan.run();
+    }
+
+    /**
+     * The newest build on Nexus, or why it could not be asked.
+     *
+     * @param offer   the build, or empty when none is deployed or Nexus could not be asked
+     * @param placed  whether it is already downloaded
+     * @param problem why Nexus could not be asked, or empty
+     */
+    public void setNexus(Optional<ServiceDownload.Offer> offer, boolean placed, Optional<String> problem) {
+        this.offer = offer;
+        this.offerPlaced = placed;
+        this.offerProblem = problem;
+        build();
+    }
+
+    /**
+     * Whether a build is downloading from Nexus, when Download and Start wait.
+     *
+     * @param downloading {@code true} while it is
+     */
+    public void setDownloading(boolean downloading) {
+        this.downloading = downloading;
+        build();
     }
 
     /**
@@ -375,6 +453,33 @@ public final class ServicePane extends javafx.scene.layout.BorderPane {
     }
 
     /**
+     * What Download and Start does: downloads the newest build on Nexus, then starts it.
+     *
+     * @param action the action
+     */
+    public void setOnDownloadAndStart(Consumer<DownloadStart> action) {
+        onDownloadAndStart = action;
+    }
+
+    /**
+     * What Download does.
+     *
+     * @param action the action, given the build on Nexus
+     */
+    public void setOnDownload(Consumer<ServiceDownload.Offer> action) {
+        onDownload = action;
+    }
+
+    /**
+     * What Use Nexus Build does: forgets the folder.
+     *
+     * @param action the action
+     */
+    public void setOnUseNexus(Runnable action) {
+        onUseNexus = action;
+    }
+
+    /**
      * What Stop does.
      *
      * @param action the action
@@ -417,49 +522,67 @@ public final class ServicePane extends javafx.scene.layout.BorderPane {
         SelectableText title = SelectableText.of("Tinkar Service");
         title.setStyle("-fx-font-size: 20px; -fx-font-weight: bold;");
         box.getChildren().add(title);
-        box.getChildren().add(muted("Runs a tinkar-service build on a knowledge base on this machine, for local development."
-                + " Any store Komet opens can be served, managed or not."));
+        box.getChildren().add(muted("Runs tinkar-service on a knowledge base on this machine: the newest build on Nexus,"
+                + " or one you built, from its folder. Any store Komet opens can be served, managed or not."));
         box.getChildren().add(runBox);
 
-        box.getChildren().add(heading("Build"));
-        GridPane grid = new GridPane();
         // A path is as tall as its text, so it centres beside its button, level with its label.
         for (SelectableText text : List.of(folderText, jdkText, jarFacts, freshness)) {
             text.setMaxHeight(Region.USE_PREF_SIZE);
         }
-        grid.setHgap(10);
-        grid.setVgap(6);
-        folderText.setText(folder.map(Path::toString).orElse("No folder chosen"));
-        folderText.setStyle(folder.isPresent() ? "" : MUTED);
-        HBox folderRow = new HBox(8, folderText, chooseFolder, rescan);
-        folderRow.setAlignment(Pos.CENTER_LEFT);
-        HBox.setHgrow(folderText, Priority.ALWAYS);
-        chooseFolder.setMinWidth(Region.USE_PREF_SIZE);
-        rescan.setMinWidth(Region.USE_PREF_SIZE);
-        rescan.setDisable(folder.isEmpty());
-        grid.addRow(0, label("Folder"), folderRow);
-        if (folder.isPresent() && jar.getItems().isEmpty()) {
-            grid.addRow(1, label("Jar"), styled("No tinkar-service jar in " + Names.of(folder.get()) + " or its target folder."
-                    + " Build it with ./mvnw package, then look again.", ATTENTION));
-        } else if (folder.isPresent()) {
-            jar.setMaxWidth(Double.MAX_VALUE);
-            grid.addRow(1, label("Jar"), jar);
-            grid.add(new VBox(2, jarFacts, freshness), 1, 2);
+        for (Button button : List.of(chooseFolder, rescan, useNexus, download, chooseJdk)) {
+            button.setMinWidth(Region.USE_PREF_SIZE);
+        }
+        jar.setMaxWidth(Double.MAX_VALUE);
+
+        box.getChildren().add(heading("Run"));
+        GridPane run = grid();
+        run.addRow(0, label("Nexus"), nexusRow());
+        if (fromNexus) {
+            run.addRow(1, label("Jar"), jar.getItems().isEmpty()
+                    ? muted("None downloaded yet. Download and Start downloads the newest first.")
+                    : new VBox(4, jar, jarFacts));
+        } else {
+            run.addRow(1, label("Jar"), muted("The local build, chosen below."));
         }
         jdkText.setText(jdk.map(found -> found.home() + "  ·  Java " + found.feature())
-                .orElse("No JDK found for this build. Choose its home folder."));
+                .orElse("No Java " + javaNeeded() + " JDK found. Install one, such as Azul Zulu or Eclipse Temurin " + javaNeeded()
+                        + ", or choose its home folder."));
         jdkText.setStyle(jdk.isPresent() ? "" : ATTENTION);
         HBox jdkRow = new HBox(8, jdkText, chooseJdk);
         jdkRow.setAlignment(Pos.CENTER_LEFT);
         HBox.setHgrow(jdkText, Priority.ALWAYS);
-        chooseJdk.setMinWidth(Region.USE_PREF_SIZE);
-        grid.addRow(3, label("Java"), jdkRow);
-        javafx.scene.layout.ColumnConstraints labels = new javafx.scene.layout.ColumnConstraints();
-        labels.setMinWidth(Region.USE_PREF_SIZE);
-        javafx.scene.layout.ColumnConstraints values = new javafx.scene.layout.ColumnConstraints();
-        values.setHgrow(Priority.ALWAYS);
-        grid.getColumnConstraints().setAll(labels, values);
-        box.getChildren().add(grid);
+        run.addRow(2, label("Java"), jdkRow);
+        box.getChildren().add(run);
+
+        GridPane own = grid();
+        folderText.setText(folder.map(Path::toString).orElse("None chosen"));
+        folderText.setStyle(folder.isPresent() ? "" : MUTED);
+        HBox folderRow = new HBox(8, folderText, chooseFolder, rescan);
+        if (folder.isPresent()) {
+            folderRow.getChildren().add(useNexus);
+        }
+        folderRow.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(folderText, Priority.ALWAYS);
+        own.addRow(0, label("Folder"), folderRow);
+        if (!fromNexus) {
+            own.addRow(1, label("Jar"), jar);
+            own.add(new VBox(2, jarFacts, freshness), 1, 2);
+        } else if (folder.isPresent()) {
+            own.addRow(1, label("Jar"), styled("No tinkar-service jar in " + Names.of(folder.get()) + " or its target folder,"
+                    + " so the build from Nexus runs. Build it with ./mvnw package, then look again.", ATTENTION));
+        } else {
+            own.addRow(1, new Region(), muted("Choose a tinkar-service checkout, or a folder holding its jar, to run a local"
+                    + " build in place of the one from Nexus."));
+        }
+        laying = true;
+        try {
+            ownBuild.setContent(own);
+            ownBuild.setExpanded(ownBuildOpen.orElse(folder.isPresent()));
+        } finally {
+            laying = false;
+        }
+        box.getChildren().add(ownBuild);
         showJarFacts();
 
         box.getChildren().add(heading("Knowledge base"));
@@ -472,6 +595,58 @@ public final class ServicePane extends javafx.scene.layout.BorderPane {
         actions.getChildren().setAll(startRow, refusals);
         showRun();
         updateStart();
+    }
+
+    /** A two-column grid: labels, then values that take the width. */
+    private static GridPane grid() {
+        GridPane grid = new GridPane();
+        grid.setHgap(10);
+        grid.setVgap(6);
+        javafx.scene.layout.ColumnConstraints labels = new javafx.scene.layout.ColumnConstraints();
+        labels.setMinWidth(Region.USE_PREF_SIZE);
+        javafx.scene.layout.ColumnConstraints values = new javafx.scene.layout.ColumnConstraints();
+        values.setHgrow(Priority.ALWAYS);
+        grid.getColumnConstraints().setAll(labels, values);
+        return grid;
+    }
+
+    /** The newest build on Nexus: whether it is downloaded, with Download when it is not. */
+    private javafx.scene.Node nexusRow() {
+        if (offerProblem.isPresent()) {
+            return styled("Could not ask Nexus for tinkar-service: " + offerProblem.get(), ATTENTION);
+        }
+        if (offer.isEmpty()) {
+            return muted("Asking Nexus for the newest build …");
+        }
+        ServiceDownload.Offer newest = offer.get();
+        String facts = "tinkar-service " + newest.version() + ", deployed " + WHEN.format(newest.deployed())
+                + (newest.sizeBytes() > 0 ? "  ·  " + DashboardCommand.size(newest.sizeBytes()) : "");
+        if (!fromNexus) {
+            return muted(facts + "  ·  the local build runs in its place");
+        }
+        if (offerPlaced) {
+            return styled(facts + "  ·  downloaded, the newest", GOOD);
+        }
+        download.setDisable(downloading);
+        download.setText(downloading ? "Downloading …" : "Download");
+        SelectableText text = styled(facts + (jar.getItems().isEmpty() ? "" : "  ·  newer than the one downloaded"),
+                jar.getItems().isEmpty() ? MUTED : ATTENTION);
+        // As tall as its text, so it centres beside Download, level with its label.
+        text.setMaxHeight(Region.USE_PREF_SIZE);
+        HBox row = new HBox(8, text, download);
+        row.setAlignment(Pos.CENTER_LEFT);
+        return row;
+    }
+
+    /** Whether Start downloads the newest build first, none being downloaded. */
+    private boolean downloadsFirst() {
+        return fromNexus && jar.getItems().isEmpty() && offer.isPresent();
+    }
+
+    /** The Java release the build chosen needs, else the dashboard's own. */
+    private int javaNeeded() {
+        TinkarService.Build build = jar.getValue();
+        return build != null && build.jdk() > 0 ? build.jdk() : Runtime.version().feature();
     }
 
     private void showJarFacts() {
@@ -585,9 +760,9 @@ public final class ServicePane extends javafx.scene.layout.BorderPane {
 
     private void updateStart() {
         boolean running = run.map(current -> current.state() != ServiceRun.State.ENDED).orElse(false);
-        start.setDisable(running || jar.getValue() == null || jdk.isEmpty()
+        start.setDisable(running || downloading || (jar.getValue() == null && !downloadsFirst()) || jdk.isEmpty()
                 || storeList.getSelectionModel().getSelectedItem() == null || port(restPort).isEmpty() || port(grpcPort).isEmpty());
-        start.setText(running ? "Running" : "Start");
+        start.setText(running ? "Running" : downloading ? "Downloading …" : downloadsFirst() ? "Download and Start" : "Start");
     }
 
     private void startChosen() {
@@ -595,7 +770,14 @@ public final class ServicePane extends javafx.scene.layout.BorderPane {
         KnowledgeBase store = storeList.getSelectionModel().getSelectedItem();
         Optional<Integer> rest = port(restPort);
         Optional<Integer> grpc = port(grpcPort);
-        if (build == null || store == null || rest.isEmpty() || grpc.isEmpty()) {
+        if (store == null || rest.isEmpty() || grpc.isEmpty()) {
+            return;
+        }
+        if (build == null) {
+            if (downloadsFirst()) {
+                refusals.getChildren().clear();
+                onDownloadAndStart.accept(new DownloadStart(offer.get(), store, rest.get(), grpc.get()));
+            }
             return;
         }
         refusals.getChildren().clear();

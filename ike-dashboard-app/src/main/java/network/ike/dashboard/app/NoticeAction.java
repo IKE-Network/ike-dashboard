@@ -87,6 +87,18 @@ public sealed interface NoticeAction {
     }
 
     /**
+     * Download a newer tinkar-service build from Nexus, for the Service tab.
+     *
+     * @param offer the build
+     */
+    record DownloadService(ServiceDownload.Offer offer) implements NoticeAction {
+        @Override
+        public String label() {
+            return "Download";
+        }
+    }
+
+    /**
      * Install a Komet build beside the ones installed.
      *
      * @param release the build

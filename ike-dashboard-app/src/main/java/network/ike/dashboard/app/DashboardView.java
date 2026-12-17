@@ -199,6 +199,10 @@ public final class DashboardView extends BorderPane {
     /** Asks for the folder of a Komet built on this computer; a test gives one with no chooser. */
     private Supplier<Optional<Path>> kometFolderChooser = this::chooseKometFolder;
     private Optional<KometRelease> kometRelease = Optional.empty();
+    /** A newer tinkar-service on Nexus than the one downloaded, when there is one. */
+    private Optional<ServiceDownload.Update> serviceUpdate = Optional.empty();
+    private Consumer<ServiceDownload.Offer> onDownloadService = offer -> { };
+    private boolean serviceDownloading;
     private boolean installing;
     private Optional<SelfUpdate.State> dashboard = Optional.empty();
     private Consumer<KometRelease> onUpdateDashboard = release -> { };
@@ -727,6 +731,35 @@ public final class DashboardView extends BorderPane {
     }
 
     /**
+     * Offers a newer tinkar-service than the one downloaded, on the Notices screen.
+     *
+     * @param update the newer build, or empty when there is none or none is downloaded
+     */
+    public void setServiceUpdate(Optional<ServiceDownload.Update> update) {
+        serviceUpdate = update;
+        refreshNotices();
+    }
+
+    /**
+     * Marks a tinkar-service download as running, so its notice says so and is not started twice.
+     *
+     * @param downloading whether one is running
+     */
+    public void setServiceDownloading(boolean downloading) {
+        serviceDownloading = downloading;
+        refreshNotices();
+    }
+
+    /**
+     * What a notice's Download of a newer tinkar-service does.
+     *
+     * @param action the action, given the build on Nexus
+     */
+    public void setOnDownloadService(Consumer<ServiceDownload.Offer> action) {
+        onDownloadService = action;
+    }
+
+    /**
      * Marks a Komet install as running, so it is not started twice.
      *
      * @param running whether an install is running
@@ -1189,11 +1222,14 @@ public final class DashboardView extends BorderPane {
         return service;
     }
 
-    /** Every store tinkar-service can open: each copy of each knowledge base, then those not managed. */
+    /**
+     * Every store tinkar-service can open: each copy of each knowledge base, then those not managed. A change-set zip,
+     * or a folder of no layout a provider opens, cannot be run, so it is not listed.
+     */
     private void refreshServiceStores() {
         List<KnowledgeBase> stores = new java.util.ArrayList<>();
-        families.forEach(family -> stores.addAll(family.members()));
-        unmanaged.stream().filter(entry -> entry.kind().opensInKomet()).forEach(stores::add);
+        families.forEach(family -> family.members().stream().filter(TinkarService::runs).forEach(stores::add));
+        unmanaged.stream().filter(TinkarService::runs).forEach(stores::add);
         service.setStores(stores);
     }
 
@@ -1434,7 +1470,7 @@ public final class DashboardView extends BorderPane {
     private void refreshNotices() {
         notices = Notices.compute(new Notices.Inputs(families, List.copyOf(unmanaged), statuses, nexusChecked, komets, kometRelease,
                 catalogLoaded ? Optional.of(catalog) : Optional.empty(), sync, collections, newOnNexus, dashboard, trialCopies,
-                Instant.now(), nexusLogin), dismissed);
+                Instant.now(), nexusLogin, serviceUpdate), dismissed);
         // The list of trial copies stays open while one of them is moved to the Trash, though its notice's id changes.
         opened = opened.filter(id -> id.startsWith(TRIAL_COPIES_NOTICE))
                 .flatMap(id -> notices.stream().map(Notice::id).filter(next -> next.startsWith(TRIAL_COPIES_NOTICE)).findFirst())
@@ -2177,6 +2213,7 @@ public final class DashboardView extends BorderPane {
             boolean downloading = switch (action) {
                 case NoticeAction.Download(Coordinate coordinate, String classifier) -> transferring(downloadKey(coordinate, classifier));
                 case NoticeAction.InstallCopy(Coordinate coordinate, String classifier) -> transferring(downloadKey(coordinate, classifier));
+                case NoticeAction.DownloadService(ServiceDownload.Offer offer) -> serviceDownloading;
                 default -> false;
             };
             boolean upgrading = action instanceof NoticeAction.Upgrade(KnowledgeBase store, Coordinate c, String k)
@@ -2398,6 +2435,7 @@ public final class DashboardView extends BorderPane {
                 }
             }
             case NoticeAction.InstallKomet(KometRelease release) -> onInstallKomet.accept(release);
+            case NoticeAction.DownloadService(ServiceDownload.Offer offer) -> onDownloadService.accept(offer);
             case NoticeAction.UpdateDashboard(KometRelease release) -> onUpdateDashboard.accept(release);
             case NoticeAction.MoveDashboard() -> onMoveDashboard.run();
             case NoticeAction.SignIn() -> onSignIn.run();

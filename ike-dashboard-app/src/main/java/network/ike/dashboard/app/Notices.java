@@ -63,12 +63,14 @@ public final class Notices {
      * @param trialCopies  the trial copies in the knowledge-base folder, whatever their age ({@link TrialCopy#find})
      * @param now          the time the notices are for
      * @param login        what is wrong with the Nexus login, when something is (IKE-Network/ike-issues#1484)
+     * @param service      a newer tinkar-service on Nexus than the one downloaded, when there is one
      */
     public record Inputs(List<KnowledgeBaseFamily> families, List<KnowledgeBase> unmanaged, Map<String, BuildStatus> statuses,
                          Optional<Notice.Freshness> nexusChecked, List<KometInstallation> komets, Optional<KometRelease> kometRelease,
                          Optional<NexusCatalog.Catalog> catalog, Map<Path, List<RepositorySync.Status>> sync,
                          Set<String> collections, Set<String> newOnNexus, Optional<SelfUpdate.State> dashboard,
-                         List<TrialCopy.Found> trialCopies, Instant now, Optional<NexusLogin.Problem> login) {
+                         List<TrialCopy.Found> trialCopies, Instant now, Optional<NexusLogin.Problem> login,
+                         Optional<ServiceDownload.Update> service) {
 
         /**
          * Copies the collections.
@@ -87,6 +89,7 @@ public final class Notices {
          * @param trialCopies  the trial copies
          * @param now          the time
          * @param login        what is wrong with the Nexus login
+         * @param service      a newer tinkar-service than the one downloaded
          */
         public Inputs {
             trialCopies = List.copyOf(trialCopies);
@@ -98,6 +101,34 @@ public final class Notices {
             collections = Set.copyOf(collections);
             newOnNexus = Set.copyOf(newOnNexus);
             java.util.Objects.requireNonNull(login, "login");
+            java.util.Objects.requireNonNull(service, "service");
+        }
+
+        /**
+         * The findings with no newer tinkar-service among them.
+         *
+         * @param families     the managed knowledge bases
+         * @param unmanaged    the entries not managed
+         * @param statuses     the newer-build findings
+         * @param nexusChecked when Nexus was last asked
+         * @param komets       the Komets installed
+         * @param kometRelease the newest Komet build found
+         * @param catalog      what Nexus offers
+         * @param sync         the repositories' sync states
+         * @param collections  the collections tracked
+         * @param newOnNexus   the knowledge bases new to this dashboard
+         * @param dashboard    where the dashboard runs and its newest build
+         * @param trialCopies  the trial copies
+         * @param now          the time
+         * @param login        what is wrong with the Nexus login
+         */
+        public Inputs(List<KnowledgeBaseFamily> families, List<KnowledgeBase> unmanaged, Map<String, BuildStatus> statuses,
+                      Optional<Notice.Freshness> nexusChecked, List<KometInstallation> komets, Optional<KometRelease> kometRelease,
+                      Optional<NexusCatalog.Catalog> catalog, Map<Path, List<RepositorySync.Status>> sync,
+                      Set<String> collections, Set<String> newOnNexus, Optional<SelfUpdate.State> dashboard,
+                      List<TrialCopy.Found> trialCopies, Instant now, Optional<NexusLogin.Problem> login) {
+            this(families, unmanaged, statuses, nexusChecked, komets, kometRelease, catalog, sync, collections, newOnNexus,
+                    dashboard, trialCopies, now, login, Optional.empty());
         }
 
         /**
@@ -170,6 +201,7 @@ public final class Notices {
             newerBuild(notices, family, inputs);
         }
         newerKomet(notices, inputs);
+        newerService(notices, inputs);
         dashboard(notices, inputs);
         newOnNexus(notices, inputs, dismissed);
         trialCopies(notices, inputs);
@@ -296,6 +328,28 @@ public final class Notices {
                         (inputs.komets().isEmpty() ? "" : "You have Komet " + inputs.komets().getFirst().version() + ". ")
                                 + "The new one installs next to the Komets you have, from " + release.source().label() + ".",
                         Optional.empty(), Optional.of(new NoticeAction.InstallKomet(release)), inputs.nexusChecked())));
+    }
+
+    /**
+     * A newer tinkar-service on Nexus than the one downloaded for the Service tab. Each deploy has a notice of its
+     * own, so one dismissed comes back when the next is deployed.
+     */
+    private static void newerService(List<Notice> notices, Inputs inputs) {
+        inputs.service().ifPresent(update -> {
+            ServiceDownload.Offer offer = update.offer();
+            notices.add(new Notice("tinkar-service:" + offer.fileVersion(), Notice.Urgency.ACTION,
+                    "A newer tinkar-service is available",
+                    "Build " + build(offer.fileVersion()) + " of " + offer.version() + ", deployed " + WHEN.format(offer.deployed())
+                            + (offer.sizeBytes() > 0 ? ", " + DashboardCommand.size(offer.sizeBytes()) : "") + ". You have build "
+                            + build(update.yours()) + ". A service running keeps running; the next Start on the Service tab"
+                            + " runs the new one.",
+                    Optional.empty(), Optional.of(new NoticeAction.DownloadService(offer)), inputs.nexusChecked()));
+        });
+    }
+
+    /** A deploy's build number, the last part of its timestamped version: {@code 30} of {@code 1.0.5-20261217.151136-30}. */
+    static String build(String fileVersion) {
+        return fileVersion.substring(fileVersion.lastIndexOf('-') + 1);
     }
 
     private static void dashboard(List<Notice> notices, Inputs inputs) {

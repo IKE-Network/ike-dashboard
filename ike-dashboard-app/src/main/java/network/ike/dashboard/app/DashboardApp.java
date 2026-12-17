@@ -122,6 +122,8 @@ public final class DashboardApp extends Application {
     private DashboardPreferences servicePreferences;
     /** The tinkar-service the Service tab started, running or ended; one at a time. */
     private volatile ServiceRun serviceRun;
+    /** Whether a tinkar-service build is downloading from Nexus; one at a time. */
+    private final java.util.concurrent.atomic.AtomicBoolean serviceDownloading = new java.util.concurrent.atomic.AtomicBoolean();
     /** Who each folder is opened as; a request from a link reads the same choice as the Open button. */
     private OpenAsChoices openAsChoices = OpenAsChoices.NONE;
 
@@ -318,6 +320,7 @@ public final class DashboardApp extends Application {
         projects.setOnReveal(path -> run(() -> Finder.reveal(path), "Could not show " + Names.of(path)));
         projects.setOnCancel(() -> Optional.ofNullable(mavenRun).ifPresent(run -> run.cancel(true)));
         view.setOnInstallKomet(this::installKomet);
+        view.setOnDownloadService(offer -> downloadService(offer, Optional.empty()));
         view.setOnInstallKometFolder(this::installKometFolder);
         view.setOnUpgrade(this::upgrade);
         view.setOnReinstall(this::reinstall);
@@ -780,6 +783,7 @@ public final class DashboardApp extends Application {
         } catch (Exception e) {
             problem = (problem == null ? "" : problem + "; ") + "could not look for a newer Komet: " + e.getMessage();
         }
+        checkServiceUpdate();
         // What changed in each Komet version, from its checkpoint release; asked at most every ten minutes, so
         // GitHub's limit on unsigned requests is never near.
         if (notesFetched == null || notesFetched.isBefore(Instant.now().minus(NOTES_AGE))) {
@@ -1461,6 +1465,13 @@ public final class DashboardApp extends Application {
             loadServiceBuilds();
         });
         service.setOnRescan(this::loadServiceBuilds);
+        service.setOnUseNexus(() -> {
+            preferences.remove(DashboardPreferences.Key.SERVICE_FOLDER);
+            preferences.remove(DashboardPreferences.Key.SERVICE_JAR);
+            loadServiceBuilds();
+        });
+        service.setOnDownload(offer -> downloadService(offer, Optional.empty()));
+        service.setOnDownloadAndStart(request -> downloadService(request.offer(), Optional.of(request)));
         service.setOnJar(jar -> {
             preferences.put(DashboardPreferences.Key.SERVICE_JAR, jar.toString());
             TinkarService.build(jar).ifPresent(this::findServiceJdk);
@@ -1490,17 +1501,110 @@ public final class DashboardApp extends Application {
         }
     }
 
-    /** Reads the builds in the Service tab's folder, then finds a JDK for the one chosen. */
+    /**
+     * Reads the builds in the Service tab's folder, then finds a JDK for the one chosen. With no folder, or none of
+     * its builds made, the builds are those downloaded from Nexus. Nexus is asked for its newest either way.
+     */
     private void loadServiceBuilds() {
         Optional<Path> folder = servicePreferences.get(DashboardPreferences.Key.SERVICE_FOLDER).map(Path::of);
         Optional<Path> jar = servicePreferences.get(DashboardPreferences.Key.SERVICE_JAR).map(Path::of);
         files.submit(() -> {
-            List<TinkarService.Build> builds = folder.map(TinkarService::builds).orElse(List.of());
+            List<TinkarService.Build> found = folder.map(TinkarService::builds).orElse(List.of());
+            boolean fromNexus = found.isEmpty();
+            List<TinkarService.Build> builds = fromNexus ? TinkarService.builds(ServiceDownload.folder(settings)) : found;
             Optional<TinkarService.Build> chosen = jar.flatMap(path -> builds.stream().filter(build -> build.jar().equals(path))
                     .findFirst()).or(() -> builds.stream().findFirst());
-            TinkarService.Source source = folder.map(TinkarService::source).orElse(TinkarService.Source.NONE);
-            Platform.runLater(() -> view.service().setBuilds(folder, builds, jar, source));
+            TinkarService.Source source = fromNexus ? TinkarService.Source.NONE
+                    : folder.map(TinkarService::source).orElse(TinkarService.Source.NONE);
+            Platform.runLater(() -> view.service().setBuilds(folder, builds, jar, source, fromNexus));
             findServiceJdk(chosen.orElse(null));
+            checkServiceOnNexus();
+        });
+    }
+
+    /**
+     * Asks Nexus whether it has a newer tinkar-service than the one downloaded, for the Notices screen. With none
+     * downloaded there is nothing to say; a check that fails leaves the notice as it was.
+     */
+    private void checkServiceUpdate() {
+        Path folder = ServiceDownload.folder(settings);
+        if (TinkarService.builds(folder).isEmpty()) {
+            Platform.runLater(() -> view.setServiceUpdate(Optional.empty()));
+            return;
+        }
+        try {
+            Optional<ServiceDownload.Update> update = ServiceDownload.newest(RepositoryHttpClients.newClient(), KometReleases.PUBLIC_URL)
+                    .flatMap(offer -> ServiceDownload.update(folder, offer));
+            Platform.runLater(() -> view.setServiceUpdate(update));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception e) {
+            // The notice stays as it was until Nexus answers.
+        }
+    }
+
+    /** Asks Nexus for its newest tinkar-service build, for the Service tab. */
+    private void checkServiceOnNexus() {
+        checks.submit(() -> {
+            try {
+                Optional<ServiceDownload.Offer> offer = ServiceDownload.newest(RepositoryHttpClients.newClient(), KometReleases.PUBLIC_URL);
+                boolean placed = offer.map(found -> ServiceDownload.placed(ServiceDownload.folder(settings), found)).orElse(false);
+                Platform.runLater(() -> view.service().setNexus(offer, placed, offer.isPresent() ? Optional.empty()
+                        : Optional.of("no tinkar-service build is deployed there")));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (Exception e) {
+                Platform.runLater(() -> view.service().setNexus(Optional.empty(), false, Optional.of(String.valueOf(e.getMessage()))));
+            }
+        });
+    }
+
+    /**
+     * Downloads a tinkar-service build from Nexus into the folder beside the Komets installed, then, when asked,
+     * starts it on a store.
+     */
+    private void downloadService(ServiceDownload.Offer offer, Optional<ServicePane.DownloadStart> then) {
+        if (!serviceDownloading.compareAndSet(false, true)) {
+            return;
+        }
+        ServicePane service = view.service();
+        service.setDownloading(true);
+        view.setServiceDownloading(true);
+        Transfer transfer = new Transfer("tinkar-service " + offer.fileVersion() + " from Nexus");
+        view.showTransfer(transfer, Optional.empty());
+        Path folder = ServiceDownload.folder(settings);
+        submitTransfer(() -> {
+            try {
+                if (!transfer.started()) {
+                    return;
+                }
+                TinkarService.Build build = ServiceDownload.download(RepositoryHttpClients.newClient(), offer, folder,
+                        settings.localRepository(), transfer, transfer::cancelWith, jar -> {
+                            ServiceRun running = serviceRun;
+                            return running != null && running.exitStatus().isEmpty() && running.launch().build().jar().equals(jar);
+                        });
+                transfer.finished(Transfer.State.DONE, "Downloaded tinkar-service " + offer.fileVersion() + " to " + Names.of(folder));
+                servicePreferences.put(DashboardPreferences.Key.SERVICE_JAR, build.jar().toString());
+                Platform.runLater(() -> {
+                    view.setMessage("Downloaded tinkar-service " + offer.version() + " to " + folder);
+                    then.ifPresent(start -> startService(new ServicePane.StartRequest(build, start.store(), start.restPort(),
+                            start.grpcPort())));
+                });
+            } catch (CancellationException e) {
+                transfer.finished(Transfer.State.CANCELLED, "Cancelled. The part already downloaded is kept, so the next try continues from there.");
+            } catch (Exception e) {
+                transfer.finished(Transfer.State.FAILED, "Could not download tinkar-service: " + e.getMessage());
+                Platform.runLater(() -> service.setRefusals(List.of("Could not download tinkar-service: " + e.getMessage())));
+            } finally {
+                serviceDownloading.set(false);
+                Optional<ServiceDownload.Update> update = ServiceDownload.update(folder, offer);
+                Platform.runLater(() -> {
+                    service.setDownloading(false);
+                    view.setServiceDownloading(false);
+                    view.setServiceUpdate(update);
+                    loadServiceBuilds();
+                });
+            }
         });
     }
 
@@ -1539,7 +1643,9 @@ public final class DashboardApp extends Application {
                     .or(() -> TinkarService.findJdk(request.build().jdk() == 0 ? Runtime.version().feature() : request.build().jdk(),
                             System.getenv("JAVA_HOME")));
             if (jdk.isEmpty()) {
-                Platform.runLater(() -> view.service().setRefusals(List.of("No JDK found for this build. Choose its home folder.")));
+                int feature = request.build().jdk() == 0 ? Runtime.version().feature() : request.build().jdk();
+                Platform.runLater(() -> view.service().setRefusals(List.of("No Java " + feature + " JDK found. Install one, such as"
+                        + " Azul Zulu or Eclipse Temurin " + feature + ", or choose its home folder.")));
                 return;
             }
             long data = dataBytes.computeIfAbsent(store.path(), path -> {

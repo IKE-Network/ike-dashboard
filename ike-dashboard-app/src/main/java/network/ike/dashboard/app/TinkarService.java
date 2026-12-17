@@ -344,6 +344,17 @@ public final class TinkarService {
     }
 
     /**
+     * Whether tinkar-service can run on a store: one of the layouts Komet opens, which its providers read too
+     * (Rocks, and the 64-bit and 32-bit spined arrays), never a change-set zip or a folder of no known layout.
+     *
+     * @param store the store
+     * @return {@code true} when it can
+     */
+    public static boolean runs(KnowledgeBase store) {
+        return store.kind().opensInKomet() && controller(store).isPresent();
+    }
+
+    /**
      * Why a launch cannot start, if it cannot.
      *
      * @param launch   the launch
