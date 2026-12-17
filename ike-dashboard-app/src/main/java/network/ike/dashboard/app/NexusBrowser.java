@@ -450,6 +450,9 @@ public final class NexusBrowser extends BorderPane {
                     items.add(item);
                 });
         root.getChildren().setAll(items);
+        // A row already drawn keeps the entry it showed when the new entry at its place has an equal value, as
+        // a rebuilt node does: its arrow would then open an entry no longer in the list, and show nothing under it.
+        table.refresh();
         table.setPlaceholder(new Label(knowledgeBases.isEmpty() ? "Nexus offers no knowledge bases"
                 : "No knowledge base on Nexus matches"));
         long kept = knowledgeBases.stream().filter(node -> node.knowledgeBase().map(this::tracked).orElse(false)).count();
