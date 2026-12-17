@@ -62,12 +62,13 @@ public final class Notices {
      * @param dashboard    where the dashboard runs and the newest build of it, when it runs as an application
      * @param trialCopies  the trial copies in the knowledge-base folder, whatever their age ({@link TrialCopy#find})
      * @param now          the time the notices are for
+     * @param login        what is wrong with the Nexus login, when something is (IKE-Network/ike-issues#1484)
      */
     public record Inputs(List<KnowledgeBaseFamily> families, List<KnowledgeBase> unmanaged, Map<String, BuildStatus> statuses,
                          Optional<Notice.Freshness> nexusChecked, List<KometInstallation> komets, Optional<KometRelease> kometRelease,
                          Optional<NexusCatalog.Catalog> catalog, Map<Path, List<RepositorySync.Status>> sync,
                          Set<String> collections, Set<String> newOnNexus, Optional<SelfUpdate.State> dashboard,
-                         List<TrialCopy.Found> trialCopies, Instant now) {
+                         List<TrialCopy.Found> trialCopies, Instant now, Optional<NexusLogin.Problem> login) {
 
         /**
          * Copies the collections.
@@ -85,6 +86,7 @@ public final class Notices {
          * @param dashboard    where the dashboard runs and its newest build
          * @param trialCopies  the trial copies
          * @param now          the time
+         * @param login        what is wrong with the Nexus login
          */
         public Inputs {
             trialCopies = List.copyOf(trialCopies);
@@ -95,6 +97,33 @@ public final class Notices {
             sync = Map.copyOf(sync);
             collections = Set.copyOf(collections);
             newOnNexus = Set.copyOf(newOnNexus);
+            java.util.Objects.requireNonNull(login, "login");
+        }
+
+        /**
+         * The findings with nothing wrong with the Nexus login.
+         *
+         * @param families     the managed knowledge bases
+         * @param unmanaged    the entries not managed
+         * @param statuses     the newer-build findings
+         * @param nexusChecked when Nexus was last asked
+         * @param komets       the Komets installed
+         * @param kometRelease the newest Komet build found
+         * @param catalog      what Nexus offers
+         * @param sync         the repositories' sync states
+         * @param collections  the collections tracked
+         * @param newOnNexus   the knowledge bases new to this dashboard
+         * @param dashboard    where the dashboard runs and its newest build
+         * @param trialCopies  the trial copies
+         * @param now          the time
+         */
+        public Inputs(List<KnowledgeBaseFamily> families, List<KnowledgeBase> unmanaged, Map<String, BuildStatus> statuses,
+                      Optional<Notice.Freshness> nexusChecked, List<KometInstallation> komets, Optional<KometRelease> kometRelease,
+                      Optional<NexusCatalog.Catalog> catalog, Map<Path, List<RepositorySync.Status>> sync,
+                      Set<String> collections, Set<String> newOnNexus, Optional<SelfUpdate.State> dashboard,
+                      List<TrialCopy.Found> trialCopies, Instant now) {
+            this(families, unmanaged, statuses, nexusChecked, komets, kometRelease, catalog, sync, collections, newOnNexus,
+                    dashboard, trialCopies, now, Optional.empty());
         }
 
         /**
@@ -118,7 +147,7 @@ public final class Notices {
                       Optional<NexusCatalog.Catalog> catalog, Map<Path, List<RepositorySync.Status>> sync,
                       Set<String> collections, Set<String> newOnNexus, Optional<SelfUpdate.State> dashboard, Instant now) {
             this(families, unmanaged, statuses, nexusChecked, komets, kometRelease, catalog, sync, collections, newOnNexus,
-                    dashboard, List.of(), now);
+                    dashboard, List.of(), now, Optional.empty());
         }
     }
 
@@ -131,6 +160,7 @@ public final class Notices {
      */
     public static List<Notice> compute(Inputs inputs, Predicate<String> dismissed) {
         List<Notice> notices = new ArrayList<>();
+        inputs.login().ifPresent(problem -> notices.add(signIn(problem)));
         for (KnowledgeBaseFamily family : inputs.families()) {
             family.latest().ifPresent(copy -> {
                 inputs.sync().getOrDefault(copy.path(), List.of())
@@ -232,6 +262,30 @@ public final class Notices {
                             : new NoticeAction.InstallCopy(coordinate, identified.kind().classifier())),
                     inputs.nexusChecked()));
         }));
+    }
+
+    /** The id of the notice that asks the person to sign in to Nexus, whatever is wrong with the login. */
+    public static final String SIGN_IN = "nexus-sign-in";
+
+    /**
+     * The notice that asks the person to sign in to Nexus (IKE-Network/ike-issues#1484): with no login, the
+     * first thing a new person does; with one Nexus refuses, what to do about it. Its one id serves every
+     * problem, so a person who dismissed it is not asked again until it is restored.
+     */
+    static Notice signIn(NexusLogin.Problem problem) {
+        return switch (problem) {
+            case MISSING -> new Notice(SIGN_IN, Notice.Urgency.ACTION, "Sign in to Nexus",
+                    "Knowledge bases come from IKE's Nexus, which answers only people who are signed in. Sign in with the"
+                            + " Nexus user name and password you were given.",
+                    Optional.empty(), Optional.of(new NoticeAction.SignIn()), Optional.empty());
+            case REFUSED -> new Notice(SIGN_IN, Notice.Urgency.ACTION, "Nexus did not accept your login",
+                    "Until you sign in again, the dashboard cannot list or download knowledge bases, or check them for"
+                            + " newer builds.",
+                    Optional.empty(), Optional.of(new NoticeAction.SignIn()), Optional.empty());
+            case LOCKED -> new Notice(SIGN_IN, Notice.Urgency.ACTION, "Nexus has paused your login",
+                    "After several wrong passwords, Nexus refuses a login for a few minutes. Wait, then sign in again.",
+                    Optional.empty(), Optional.of(new NoticeAction.SignIn()), Optional.empty());
+        };
     }
 
     private static void newerKomet(List<Notice> notices, Inputs inputs) {

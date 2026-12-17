@@ -594,9 +594,18 @@ public final class DashboardCommand {
                 : "Draft only: kb-new with the same words creates it in " + project.folder());
     }
 
+    /**
+     * The repository and the login the dashboard reads it with: the login given in its window when there is
+     * one, else the one in {@code ~/.m2/settings.xml} (IKE-Network/ike-issues#1484).
+     *
+     * @param settings the settings
+     * @return the access
+     * @throws Exception if {@code settings.xml} exists but cannot be read
+     */
     static RepositoryAccess access(DashboardSettings settings) throws Exception {
-        return RepositoryAccess.fromSettings(settings.repositoryUrl(), settings.serverId(),
-                Path.of(System.getProperty("user.home"), ".m2", "settings.xml"), System.getenv());
+        return NexusLogin.preferSaved(NexusLogin.saved(DashboardPreferences.current(), settings.serverId()),
+                RepositoryAccess.fromSettings(settings.repositoryUrl(), settings.serverId(),
+                        Path.of(System.getProperty("user.home"), ".m2", "settings.xml"), System.getenv()));
     }
 
     /**

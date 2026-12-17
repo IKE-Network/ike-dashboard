@@ -19,9 +19,11 @@ import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.scene.Node;
 import javafx.scene.Scene;
+import javafx.scene.control.MenuItem;
 import javafx.scene.image.Image;
 import javafx.scene.layout.BorderPane;
 import javafx.stage.Stage;
+import network.ike.dashboard.download.Credentials;
 import network.ike.dashboard.download.RepositoryHttpClients;
 import network.ike.desktop.BuildInfo;
 import network.ike.desktop.DesktopApp;
@@ -215,12 +217,30 @@ public final class DashboardApp extends Application {
      * @return the root of the window's scene
      */
     static BorderPane underMenuBar(Stage stage, DesktopApp app, Node content) {
+        return underMenuBar(stage, app, content, List.of());
+    }
+
+    /**
+     * Puts the window's content under the menu bar, with the dashboard's own settings in File, after Close
+     * Window: Sign in to Nexus… (IKE-Network/ike-issues#1484).
+     *
+     * @param stage    the window
+     * @param app      the dashboard, from {@link #desktopApp}
+     * @param content  what the window shows
+     * @param settings the dashboard's settings items
+     * @return the root of the window's scene
+     */
+    static BorderPane underMenuBar(Stage stage, DesktopApp app, Node content, List<MenuItem> settings) {
         BorderPane window = new BorderPane(content);
         window.setTop(StandardMenus.menuBar(stage, app)
+                .settingsItems(settings)
                 .helpItems(HELP_BOOK.command(app).stream().toList())
                 .build());
         return window;
     }
+
+    /** The File command that opens the window asking for the Nexus login. */
+    static final String SIGN_IN_COMMAND = "Sign in to Nexus…";
 
     private static ThreadFactory daemon(String name) {
         AtomicInteger made = new AtomicInteger();
@@ -231,6 +251,12 @@ public final class DashboardApp extends Application {
             return thread;
         };
     }
+
+    /** The dashboard's window, once shown. */
+    private Stage stage;
+
+    /** What the last check found wrong with the Nexus login, if anything. */
+    private volatile Optional<NexusLogin.Problem> loginProblem = Optional.empty();
 
     @Override
     public void start(Stage stage) {
@@ -300,6 +326,7 @@ public final class DashboardApp extends Application {
         view.setOnQuitKomet(this::quitKomet);
         view.setOnUpdateDashboard(this::updateDashboard);
         view.setOnMoveDashboard(this::moveDashboard);
+        view.setOnSignIn(this::signIn);
         view.setOnReveal(path -> run(() -> Finder.reveal(path), "Could not show " + Names.of(path)));
         view.setOnOpenFile(path -> run(() -> Finder.open(path), "Could not open " + Names.of(path)));
         NoticeDismissals dismissals = NoticeDismissals.current();
@@ -318,7 +345,10 @@ public final class DashboardApp extends Application {
         stage.setTitle("IKE Dashboard");
         stage.getIcons().setAll(icons());
         DesktopApp dashboard = desktopApp(page -> getHostServices().showDocument(page.toString()), () -> komets);
-        stage.setScene(new Scene(underMenuBar(stage, dashboard, view), 1080, 640));
+        this.stage = stage;
+        MenuItem signIn = new MenuItem(SIGN_IN_COMMAND);
+        signIn.setOnAction(event -> signIn());
+        stage.setScene(new Scene(underMenuBar(stage, dashboard, view, List.of(signIn)), 1080, 640));
         stage.show();
         placement = SelfUpdate.running().map(running -> SelfUpdate.place(running, Path.of(System.getProperty("user.home"))));
         view.setDashboard(placement.map(where -> new SelfUpdate.State(where, Optional.empty())));
@@ -577,9 +607,71 @@ public final class DashboardApp extends Application {
      * Komet and what is not yet downloaded; then each store's repositories against their remotes.
      */
     private void checkNetwork(List<KnowledgeBaseFamily> families) {
+        checkLogin();
         checkNexus(families);
         checkCatalog();
         checkSync(families);
+    }
+
+    /**
+     * Runs on the checks thread: whether there is a Nexus login, and whether Nexus accepts it, for the notice that
+     * asks the person to sign in (IKE-Network/ike-issues#1484). Offline, or when Nexus answers nothing that says,
+     * no notice is raised.
+     */
+    private void checkLogin() {
+        try {
+            RepositoryAccess access = DashboardCommand.access(settings);
+            HttpClient http = RepositoryHttpClients.newClient();
+            Optional<NexusLogin.Problem> problem = NexusLogin.problem(access.credentials(),
+                    login -> NexusLogin.check(http, access.url(), login));
+            loginProblem = problem;
+            Platform.runLater(() -> view.setNexusLogin(problem));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception e) {
+            // settings.xml could not be read; checkNexus says Nexus could not be checked.
+        }
+    }
+
+    /**
+     * Opens the window that asks for the Nexus login. A login Nexus accepts is kept in the dashboard's
+     * preferences, and everything that reads Nexus is asked again.
+     */
+    private void signIn() {
+        DashboardPreferences preferences = DashboardPreferences.current();
+        String serverId = settings.serverId();
+        Optional<Credentials> saved = NexusLogin.saved(preferences, serverId);
+        Optional<String> username = saved.map(Credentials::username);
+        if (username.isEmpty()) {
+            try {
+                username = DashboardCommand.access(settings).credentials().map(Credentials::username);
+            } catch (Exception e) {
+                // No user name to start with.
+            }
+        }
+        NexusSignIn.Actions actions = new NexusSignIn.Actions() {
+            @Override
+            public NexusLogin.Checked check(Credentials login) throws InterruptedException {
+                return NexusLogin.check(RepositoryHttpClients.newClient(), settings.repositoryUrl(), login);
+            }
+
+            @Override
+            public void save(Credentials login) throws Exception {
+                NexusLogin.save(preferences, serverId, login);
+                DashboardLog.info("Signed in to Nexus as " + login.username() + ".");
+            }
+
+            @Override
+            public void forget() throws Exception {
+                NexusLogin.forget(preferences, serverId);
+                DashboardLog.info("Forgot the Nexus login the dashboard kept.");
+            }
+        };
+        NexusSignIn.dialog(Optional.ofNullable(stage), username, saved.isPresent(), loginProblem, actions,
+                runnable -> Thread.ofPlatform().daemon().name("nexus-sign-in").start(runnable), () -> {
+                    view.setMessage("Nexus login changed · checking Nexus …");
+                    refresh();
+                }).show();
     }
 
     /** Runs on the checks thread: what Nexus offers, for the notices of knowledge bases not yet downloaded. */

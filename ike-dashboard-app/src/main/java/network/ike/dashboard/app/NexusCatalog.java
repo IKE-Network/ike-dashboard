@@ -225,7 +225,7 @@ public final class NexusCatalog {
                             HttpResponse.BodyHandlers.ofString());
                     if (response.statusCode() != 200) {
                         throw new IOException("Nexus search answered " + response.statusCode()
-                                + (repository.credentials().isEmpty() ? " (no credentials for " + repository.serverId() + ")" : ""));
+                                + (repository.credentials().isEmpty() ? " (not signed in)" : ""));
                     }
                     Page page = parse(response.body());
                     all.addAll(page.offers());
@@ -396,7 +396,7 @@ public final class NexusCatalog {
                     HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() != 200) {
                 throw new IOException("Nexus search answered " + response.statusCode()
-                        + (repository.credentials().isEmpty() ? " (no credentials for " + repository.serverId() + ")" : ""));
+                        + (repository.credentials().isEmpty() ? " (not signed in)" : ""));
             }
             all.addAll(parseAttachments(response.body(), classifier, extension));
             token = Optional.ofNullable(continuation(response.body()));

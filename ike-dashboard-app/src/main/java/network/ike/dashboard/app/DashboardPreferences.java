@@ -50,7 +50,9 @@ public final class DashboardPreferences {
         /** The Komet each knowledge base is pinned to, keyed by family name. */
         KOMET_PINS(DASHBOARD, "komet-pins"),
         /** The folders opened with no assistant, keyed by store ({@link OpenAsChoices}). */
-        OPEN_AS(DASHBOARD, "open-as");
+        OPEN_AS(DASHBOARD, "open-as"),
+        /** The Nexus logins given in the window, a node for each server id ({@link NexusLogin}). */
+        NEXUS_LOGINS(DASHBOARD, "nexus-logins");
 
         private final Node parent;
         private final String stored;

@@ -26,7 +26,7 @@ import java.util.stream.Collectors;
 /**
  * The dashboard's settings, kept the way Komet keeps preferences, through {@code java.util.prefs}
  * directly (decision 6 of the {@code dev-ike-dashboard} topic), under the user node
- * {@code network/ike/dashboard}. Credentials are never kept here.
+ * {@code network/ike/dashboard}. The Nexus login given in the window is kept beside them, by {@link NexusLogin}.
  *
  * @param solor           the knowledge-base folder
  * @param installLocation where the dashboard installs Komet versions

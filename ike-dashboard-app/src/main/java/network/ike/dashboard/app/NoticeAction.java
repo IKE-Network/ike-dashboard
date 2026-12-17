@@ -153,7 +153,15 @@ public sealed interface NoticeAction {
         }
     }
 
-    /** Open the window of the knowledge bases Nexus offers. */
+    /** Open the window that asks for the Nexus login (IKE-Network/ike-issues#1484). */
+    record SignIn() implements NoticeAction {
+        @Override
+        public String label() {
+            return "Sign in…";
+        }
+    }
+
+        /** Open the window of the knowledge bases Nexus offers. */
     record Browse() implements NoticeAction {
         @Override
         public String label() {

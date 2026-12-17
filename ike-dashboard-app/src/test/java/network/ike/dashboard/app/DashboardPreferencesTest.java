@@ -59,7 +59,7 @@ class DashboardPreferencesTest {
         assertThat(Arrays.stream(DashboardPreferences.Node.values())
                 .map(node -> preferences.node(node).absolutePath().substring(root.absolutePath().length())))
                 .containsExactly("", "/heap", "/heap/stores", "/dismissed-notices", "/known-knowledge-bases", "/opened",
-                        "/komet-pins", "/open-as");
+                        "/komet-pins", "/open-as", "/nexus-logins");
         assertThat(DashboardPreferences.Node.DASHBOARD.stored()).isEqualTo("network/ike/dashboard");
     }
 

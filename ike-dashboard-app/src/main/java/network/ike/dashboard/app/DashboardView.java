@@ -203,6 +203,7 @@ public final class DashboardView extends BorderPane {
     private Optional<SelfUpdate.State> dashboard = Optional.empty();
     private Consumer<KometRelease> onUpdateDashboard = release -> { };
     private Runnable onMoveDashboard = () -> { };
+    private Runnable onSignIn = () -> { };
     private boolean updatingDashboard;
     private Consumer<NoticeAction.Upgrade> onUpgrade = action -> { };
     private Consumer<NoticeAction.Reinstall> onReinstall = action -> { };
@@ -258,6 +259,7 @@ public final class DashboardView extends BorderPane {
     private List<Notice> notices = List.of();
     private final Map<Path, List<RepositorySync.Status>> sync = new HashMap<>();
     private Optional<Notice.Freshness> nexusChecked = Optional.empty();
+    private Optional<NexusLogin.Problem> nexusLogin = Optional.empty();
     private boolean catalogLoaded;
     private Predicate<String> dismissed = id -> false;
     private Consumer<String> onDismiss = id -> { };
@@ -806,6 +808,15 @@ public final class DashboardView extends BorderPane {
      */
     public void setOnMoveDashboard(Runnable action) {
         onMoveDashboard = action;
+    }
+
+    /**
+     * What a notice's Sign in… does: open the window that asks for the Nexus login.
+     *
+     * @param action the action
+     */
+    public void setOnSignIn(Runnable action) {
+        onSignIn = action;
     }
 
     private Optional<KometRelease> newerKomet() {
@@ -1382,6 +1393,16 @@ public final class DashboardView extends BorderPane {
     }
 
     /**
+     * Records what is wrong with the Nexus login, if anything, for the notice that asks the person to sign in.
+     *
+     * @param problem the problem, or empty when the login works or Nexus could not say
+     */
+    public void setNexusLogin(Optional<NexusLogin.Problem> problem) {
+        nexusLogin = problem;
+        refreshNotices();
+    }
+
+    /**
      * Which notices the person dismissed.
      *
      * @param dismissed whether a notice's id was dismissed
@@ -1413,7 +1434,7 @@ public final class DashboardView extends BorderPane {
     private void refreshNotices() {
         notices = Notices.compute(new Notices.Inputs(families, List.copyOf(unmanaged), statuses, nexusChecked, komets, kometRelease,
                 catalogLoaded ? Optional.of(catalog) : Optional.empty(), sync, collections, newOnNexus, dashboard, trialCopies,
-                Instant.now()), dismissed);
+                Instant.now(), nexusLogin), dismissed);
         // The list of trial copies stays open while one of them is moved to the Trash, though its notice's id changes.
         opened = opened.filter(id -> id.startsWith(TRIAL_COPIES_NOTICE))
                 .flatMap(id -> notices.stream().map(Notice::id).filter(next -> next.startsWith(TRIAL_COPIES_NOTICE)).findFirst())
@@ -2379,6 +2400,7 @@ public final class DashboardView extends BorderPane {
             case NoticeAction.InstallKomet(KometRelease release) -> onInstallKomet.accept(release);
             case NoticeAction.UpdateDashboard(KometRelease release) -> onUpdateDashboard.accept(release);
             case NoticeAction.MoveDashboard() -> onMoveDashboard.run();
+            case NoticeAction.SignIn() -> onSignIn.run();
             case NoticeAction.Show(String family) -> select(family);
             case NoticeAction.TrialCopies copies -> open(notice);
             case NoticeAction.Browse() -> {

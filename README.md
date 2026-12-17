@@ -151,8 +151,11 @@ From then on it updates itself (see [Self-update](#self-update)). The links neve
 ./mvnw -pl ike-dashboard-app javafx:run
 ```
 
-The Nexus check reads the `ike-restricted` login from `~/.m2/settings.xml`, filling `${env.…}`
-placeholders from the environment, so run it from a shell that has them.
+The Nexus login is the one given in the window's sign-in (the *Sign in to Nexus* notice, or
+*File › Sign in to Nexus…*), which Nexus must accept before it is kept, in the dashboard's preferences
+under `network/ike/dashboard/nexus-logins/<server id>` (IKE-Network/ike-issues#1484). Without one, the
+dashboard reads the `ike-restricted` login from `~/.m2/settings.xml`, filling `${env.…}` placeholders from the
+environment, so run it from a shell that has them.
 
 ## The window's actions on the command line
 

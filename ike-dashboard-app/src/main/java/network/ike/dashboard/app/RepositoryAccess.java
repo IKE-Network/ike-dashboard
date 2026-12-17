@@ -31,13 +31,14 @@ import java.util.regex.Pattern;
  * The Nexus repository the dashboard watches, and the person's login for it.
  *
  * <p>Knowledge bases live in the {@code ike-restricted} group, which answers only a person who is
- * signed in. The login is the {@code <server>} of that id in {@code ~/.m2/settings.xml}, as Maven
- * itself reads it; {@code ${env.NAME}} placeholders, the form IKE machines use, are filled from the
- * environment. It is never kept in the dashboard's preferences.
+ * signed in. The login is the one the person gave in the dashboard's window ({@link NexusLogin}), kept
+ * in its preferences; without one, the {@code <server>} of that id in {@code ~/.m2/settings.xml}, as Maven
+ * itself reads it, where {@code ${env.NAME}} placeholders, the form IKE machines use, are filled from the
+ * environment.
  *
  * @param url         the repository's base URL
  * @param serverId    the {@code settings.xml} server id its login is under
- * @param credentials the login, when {@code settings.xml} has one
+ * @param credentials the login, when there is one
  */
 public record RepositoryAccess(String url, String serverId, Optional<Credentials> credentials) {
 

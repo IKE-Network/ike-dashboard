@@ -80,7 +80,7 @@ public final class NewerBuildCheck {
             try (InputStream body = response.body()) {
                 if (response.statusCode() == 401 || response.statusCode() == 403) {
                     return BuildStatus.of(BuildStatus.State.ERROR, "Nexus refused the login for " + repository.serverId()
-                            + (repository.credentials().isEmpty() ? " (no login in settings.xml)" : ""));
+                            + (repository.credentials().isEmpty() ? " (not signed in)" : ""));
                 }
                 if (response.statusCode() == 404) {
                     return BuildStatus.of(BuildStatus.State.NOT_ON_NEXUS, coordinate + " is not deployed");
