@@ -43,7 +43,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * The tinkar-service build on Nexus: the newest main-line snapshot is offered, never a feature's, and is
- * downloaded, checked against its SHA-1 and placed where the Service tab finds it, and a newer deploy than that
+ * downloaded, checked against its SHA-1 and placed where the IKE Service tab finds it, and a newer deploy than that
  * placed has a notice. An {@link HttpServer} stands in for Nexus, serving what it serves for tinkar-service.
  */
 class ServiceDownloadTest {

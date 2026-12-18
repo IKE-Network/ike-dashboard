@@ -44,7 +44,8 @@ import java.util.function.IntConsumer;
 
 /**
  * The Komet Web tab: serves Komet Web from this machine and opens it in the browser, calling the tinkar-service the
- * Service tab started. The build is the newest on Nexus, downloaded on request or by Start ({@link KometWebDownload});
+ * IKE Service tab started. The build is the newest on Nexus, downloaded on request or by Start
+ * ({@link KometWebDownload});
  * {@link KometWebServer} serves it. It does no IO of its own; {@link DashboardApp} downloads, serves and stops.
  */
 public final class KometWebPane extends BorderPane {
@@ -151,7 +152,7 @@ public final class KometWebPane extends BorderPane {
     }
 
     /**
-     * The tinkar-service the Service tab started, which Komet Web calls.
+     * The tinkar-service the IKE Service tab started, which Komet Web calls.
      *
      * @param service the run, or empty when none was started
      */
@@ -241,8 +242,8 @@ public final class KometWebPane extends BorderPane {
         SelectableText title = SelectableText.of("Komet Web");
         title.setStyle("-fx-font-size: 20px; -fx-font-weight: bold;");
         box.getChildren().add(title);
-        box.getChildren().add(muted("Runs Komet Web in your browser, calling the tinkar-service the Service tab started."
-                + " The newest build on Nexus is downloaded and served from this machine."));
+        box.getChildren().add(muted("Runs Komet Web in your browser, calling the tinkar-service the IKE Service tab"
+                + " started. The newest build on Nexus is downloaded and served from this machine."));
         box.getChildren().add(runBox);
 
         box.getChildren().add(heading("Run"));
@@ -287,7 +288,7 @@ public final class KometWebPane extends BorderPane {
         return row;
     }
 
-    /** The service Komet Web calls: running, starting, or not, with the way to the Service tab when it is not. */
+    /** The service Komet Web calls: running, starting, or not, with the way to the IKE Service tab when it is not. */
     private void showService() {
         Optional<ServiceRun.State> state = service.map(ServiceRun::state);
         if (state.isPresent() && state.get() == ServiceRun.State.READY) {
@@ -302,8 +303,8 @@ public final class KometWebPane extends BorderPane {
             serviceRow.getChildren().setAll(serviceText);
         } else {
             serviceText.setText(state.isPresent() && state.get() == ServiceRun.State.STOPPING
-                    ? "tinkar-service is stopping. Start it again on the Service tab."
-                    : "tinkar-service is not running. Start it on the Service tab first: Komet Web calls it.");
+                    ? "tinkar-service is stopping. Start it again on the IKE Service tab."
+                    : "tinkar-service is not running. Start it on the IKE Service tab first: Komet Web calls it.");
             serviceText.setStyle(ATTENTION);
             serviceRow.getChildren().setAll(serviceText, showService);
         }

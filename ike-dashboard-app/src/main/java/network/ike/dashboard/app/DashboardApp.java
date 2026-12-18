@@ -126,7 +126,7 @@ public final class DashboardApp extends Application {
     private Preferences heapPreferences;
     private Preferences heapStores;
     private DashboardPreferences servicePreferences;
-    /** The tinkar-service the Service tab started, running or ended; one at a time. */
+    /** The tinkar-service the IKE Service tab started, running or ended; one at a time. */
     private volatile ServiceRun serviceRun;
     /** Whether a tinkar-service build is downloading from Nexus; one at a time. */
     private final java.util.concurrent.atomic.AtomicBoolean serviceDownloading = new java.util.concurrent.atomic.AtomicBoolean();
@@ -1493,7 +1493,7 @@ public final class DashboardApp extends Application {
         });
     }
 
-    /** The Service tab: its choices kept in the preferences, and its starts and stops. */
+    /** The IKE Service tab: its choices kept in the preferences, and its starts and stops. */
     private void wireService(DashboardPreferences preferences) {
         ServicePane service = view.service();
         servicePreferences = preferences;
@@ -1545,7 +1545,7 @@ public final class DashboardApp extends Application {
     }
 
     /**
-     * Reads the builds in the Service tab's folder, then finds a JDK for the one chosen. With no folder, or none of
+     * Reads the builds in the IKE Service tab's folder, then finds a JDK for the one chosen. With no folder, or none of
      * its builds made, the builds are those downloaded from Nexus. Nexus is asked for its newest either way.
      */
     private void loadServiceBuilds() {
@@ -1586,7 +1586,7 @@ public final class DashboardApp extends Application {
         }
     }
 
-    /** Asks Nexus for its newest tinkar-service build, for the Service tab. */
+    /** Asks Nexus for its newest tinkar-service build, for the IKE Service tab. */
     private void checkServiceOnNexus() {
         checks.submit(() -> {
             try {
@@ -1764,7 +1764,7 @@ public final class DashboardApp extends Application {
 
     /**
      * Serves the Komet Web build downloaded on a port and opens it in the browser; with none downloaded, downloads
-     * the newest from Nexus first. It calls the service the Service tab started, on whatever port that runs.
+     * the newest from Nexus first. It calls the service the IKE Service tab started, on whatever port that runs.
      */
     private void startKometWeb(int port) {
         if (kometWebServer != null) {

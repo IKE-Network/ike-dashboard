@@ -52,7 +52,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
- * The Service tab: runs a tinkar-service build on a store on this machine. The build is chosen from a folder,
+ * The IKE Service tab: runs a tinkar-service build on a store on this machine. The build is chosen from a folder,
  * usually a tinkar-service checkout, whose {@code target/} holds the jar its build made; with no folder chosen, or
  * none of its builds made, it is the newest build on Nexus, downloaded on request or by Start
  * ({@link ServiceDownload}). The store is any Komet opens, managed or not. One service runs at a time; Stop asks it to close its store

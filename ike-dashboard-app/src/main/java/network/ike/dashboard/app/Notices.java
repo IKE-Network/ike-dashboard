@@ -364,7 +364,7 @@ public final class Notices {
     }
 
     /**
-     * A newer tinkar-service on Nexus than the one downloaded for the Service tab. Each deploy has a notice of its
+     * A newer tinkar-service on Nexus than the one downloaded for the IKE Service tab. Each deploy has a notice of its
      * own, so one dismissed comes back when the next is deployed.
      */
     private static void newerService(List<Notice> notices, Inputs inputs) {
@@ -374,8 +374,8 @@ public final class Notices {
                     "A newer tinkar-service is available",
                     "Build " + build(offer.fileVersion()) + " of " + offer.version() + ", deployed " + WHEN.format(offer.deployed())
                             + (offer.sizeBytes() > 0 ? ", " + DashboardCommand.size(offer.sizeBytes()) : "") + ". You have build "
-                            + build(update.yours()) + ". A service running keeps running; the next Start on the Service tab"
-                            + " runs the new one.",
+                            + build(update.yours()) + ". A service running keeps running; the next Start on the"
+                            + " IKE Service tab runs the new one.",
                     Optional.empty(), Optional.of(new NoticeAction.DownloadService(offer)), inputs.nexusChecked()));
         });
     }

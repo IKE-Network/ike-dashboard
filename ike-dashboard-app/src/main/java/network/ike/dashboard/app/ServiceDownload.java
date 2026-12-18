@@ -43,7 +43,7 @@ import java.util.stream.Stream;
  * The tinkar-service build deployed to Nexus, for a computer with no tinkar-service checkout: the newest snapshot
  * of {@code dev.ikm.tinkar:tinkar-service}, the Spring Boot jar its build deploys, which carries the RocksDB
  * natives of every platform. It downloads into the local Maven repository, as Komet's image does, and is placed in
- * a folder of its own beside the Komets installed ({@link #folder}), where the Service tab finds it when no folder
+ * a folder of its own beside the Komets installed ({@link #folder}), where the IKE Service tab finds it when no folder
  * of builds is chosen. A feature branch's snapshot ({@code 1.0.5-name-SNAPSHOT}) is never offered.
  */
 public final class ServiceDownload {

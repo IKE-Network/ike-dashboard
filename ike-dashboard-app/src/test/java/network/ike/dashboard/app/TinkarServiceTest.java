@@ -41,7 +41,7 @@ import java.util.jar.Manifest;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * The Service tab: tinkar-service builds found in a checkout, the provider each store layout opens through,
+ * The IKE Service tab: tinkar-service builds found in a checkout, the provider each store layout opens through,
  * the command a start runs, and what refuses a start. The tab is drawn headless with Monocle and written to
  * {@code target/dashboard-service.png}.
  */

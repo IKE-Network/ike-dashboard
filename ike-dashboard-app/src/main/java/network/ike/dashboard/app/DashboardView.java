@@ -241,11 +241,11 @@ public final class DashboardView extends BorderPane {
     private final ToggleButton knowledgeBasesTab = new ToggleButton("Knowledge Bases");
     private final ToggleButton noticesTab = new ToggleButton("Notices");
     private final ToggleButton kometsTab = new ToggleButton("Komet");
-    /** The Service tab: a tinkar-service build run on a store, for local development. */
-    private final ToggleButton serviceTab = new ToggleButton("Service");
+    /** The IKE Service tab: a tinkar-service build run on a store, for local development. */
+    private final ToggleButton serviceTab = new ToggleButton("IKE Service");
     private final ServicePane service = new ServicePane();
     private boolean showingService;
-    /** The Komet Web tab: Komet Web served from this machine, calling the service the Service tab started. */
+    /** The Komet Web tab: Komet Web served from this machine, calling the service the IKE Service tab started. */
     private final ToggleButton kometWebTab = new ToggleButton("Komet Web");
     private final KometWebPane kometWeb = new KometWebPane();
     private boolean showingKometWeb;
@@ -1341,7 +1341,7 @@ public final class DashboardView extends BorderPane {
     }
 
     /**
-     * Shows the Service tab, across the window: a tinkar-service build run on a store. The knowledge base chosen
+     * Shows the IKE Service tab, across the window: a tinkar-service build run on a store. The knowledge base chosen
      * stays chosen.
      */
     public void showService() {
@@ -1359,7 +1359,7 @@ public final class DashboardView extends BorderPane {
     }
 
     /**
-     * Whether the Service tab is shown.
+     * Whether the IKE Service tab is shown.
      *
      * @return {@code true} when it is
      */
@@ -1368,7 +1368,7 @@ public final class DashboardView extends BorderPane {
     }
 
     /**
-     * The Service tab.
+     * The IKE Service tab.
      *
      * @return the tab's pane
      */
@@ -1378,7 +1378,7 @@ public final class DashboardView extends BorderPane {
 
     /**
      * Shows the Komet Web tab, across the window: Komet Web served from this machine, calling the service the
-     * Service tab started. The knowledge base chosen stays chosen.
+     * IKE Service tab started. The knowledge base chosen stays chosen.
      */
     public void showKometWeb() {
         lastChosen = selected().map(KnowledgeBaseFamily::name).orElse(lastChosen);

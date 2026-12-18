@@ -87,7 +87,7 @@ public sealed interface NoticeAction {
     }
 
     /**
-     * Download a newer tinkar-service build from Nexus, for the Service tab.
+     * Download a newer tinkar-service build from Nexus, for the IKE Service tab.
      *
      * @param offer the build
      */
