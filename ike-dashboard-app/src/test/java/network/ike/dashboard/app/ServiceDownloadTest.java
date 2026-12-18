@@ -177,7 +177,7 @@ class ServiceDownloadTest {
                 "https://nexus", "id", Path.of("/Users/a/.m2/repository"), Path.of("/Users/a/Library/Logs"), java.util.Set.of(),
                 Path.of("/Users/a/knowledge-bases"));
 
-        assertThat(ServiceDownload.folder(settings)).isEqualTo(Path.of("/Users/a/Applications/IKE/tinkar-service"));
+        assertThat(ServiceDownload.folder(settings)).isEqualTo(Path.of("/Users/a/Applications/IKE/tinkar-service").toAbsolutePath());
     }
 
     /** Serves tinkar-service as Nexus does: its versions, a snapshot's two deploys, the newer jar and its SHA-1. */

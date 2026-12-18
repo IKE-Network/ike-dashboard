@@ -225,7 +225,7 @@ class KometWebTest {
                 "https://nexus", "id", Path.of("/Users/a/.m2/repository"), Path.of("/Users/a/Library/Logs"), java.util.Set.of(),
                 Path.of("/Users/a/knowledge-bases"));
 
-        assertThat(KometWebDownload.folder(settings)).isEqualTo(Path.of("/Users/a/Applications/IKE/komet-web"));
+        assertThat(KometWebDownload.folder(settings)).isEqualTo(Path.of("/Users/a/Applications/IKE/komet-web").toAbsolutePath());
     }
 
     @Test
