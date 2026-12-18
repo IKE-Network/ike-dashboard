@@ -106,6 +106,8 @@ public final class DashboardPreferences {
         SERVICE_REST_PORT(Node.DASHBOARD, "serviceRestPort"),
         /** The gRPC port tinkar-service was last run on. */
         SERVICE_GRPC_PORT(Node.DASHBOARD, "serviceGrpcPort"),
+        /** The port Komet Web was last served on. */
+        KOMET_WEB_PORT(Node.DASHBOARD, "kometWebPort"),
         /** Heap, as a share of a spined store's size. */
         HEAP_SPINED64_SHARE(Node.HEAP, "spined64Share"),
         /** Heap, as a share of a Rocks store's size. */

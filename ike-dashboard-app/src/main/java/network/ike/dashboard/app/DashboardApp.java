@@ -124,6 +124,10 @@ public final class DashboardApp extends Application {
     private volatile ServiceRun serviceRun;
     /** Whether a tinkar-service build is downloading from Nexus; one at a time. */
     private final java.util.concurrent.atomic.AtomicBoolean serviceDownloading = new java.util.concurrent.atomic.AtomicBoolean();
+    /** What serves Komet Web, while it is served; one at a time. */
+    private volatile KometWebServer kometWebServer;
+    /** Whether a Komet Web build is downloading from Nexus; one at a time. */
+    private final java.util.concurrent.atomic.AtomicBoolean kometWebDownloading = new java.util.concurrent.atomic.AtomicBoolean();
     /** Who each folder is opened as; a request from a link reads the same choice as the Open button. */
     private OpenAsChoices openAsChoices = OpenAsChoices.NONE;
 
@@ -321,6 +325,7 @@ public final class DashboardApp extends Application {
         projects.setOnCancel(() -> Optional.ofNullable(mavenRun).ifPresent(run -> run.cancel(true)));
         view.setOnInstallKomet(this::installKomet);
         view.setOnDownloadService(offer -> downloadService(offer, Optional.empty()));
+        view.setOnDownloadKometWeb(offer -> downloadKometWeb(offer, java.util.OptionalInt.empty()));
         view.setOnInstallKometFolder(this::installKometFolder);
         view.setOnUpgrade(this::upgrade);
         view.setOnReinstall(this::reinstall);
@@ -345,6 +350,7 @@ public final class DashboardApp extends Application {
             view.setCollections(DashboardSettings.collections(named));
         });
         wireService(preferences);
+        wireKometWeb(preferences);
         stage.setTitle("IKE Dashboard");
         stage.getIcons().setAll(icons());
         DesktopApp dashboard = desktopApp(page -> getHostServices().showDocument(page.toString()), () -> komets);
@@ -477,6 +483,7 @@ public final class DashboardApp extends Application {
     @Override
     public void stop() {
         DashboardLog.info("The window closed.");
+        Optional.ofNullable(kometWebServer).ifPresent(KometWebServer::stop);
         // The dashboard is the only handle on the service it started: stop it gently, so its store is closed.
         ServiceRun running = serviceRun;
         if (running != null && running.exitStatus().isEmpty()) {
@@ -784,6 +791,7 @@ public final class DashboardApp extends Application {
             problem = (problem == null ? "" : problem + "; ") + "could not look for a newer Komet: " + e.getMessage();
         }
         checkServiceUpdate();
+        checkKometWebUpdate();
         // What changed in each Komet version, from its checkpoint release; asked at most every ten minutes, so
         // GitHub's limit on unsigned requests is never near.
         if (notesFetched == null || notesFetched.isBefore(Instant.now().minus(NOTES_AGE))) {
@@ -1608,6 +1616,161 @@ public final class DashboardApp extends Application {
         });
     }
 
+    /** The Komet Web tab: the port kept in the preferences, and its downloads, starts and stops. */
+    private void wireKometWeb(DashboardPreferences preferences) {
+        KometWebPane kometWeb = view.kometWeb();
+        kometWeb.setPort(port(preferences, DashboardPreferences.Key.KOMET_WEB_PORT, KometWebServer.DEFAULT_PORT));
+        kometWeb.setOnDownload(offer -> downloadKometWeb(offer, java.util.OptionalInt.empty()));
+        kometWeb.setOnStart(this::startKometWeb);
+        kometWeb.setOnStop(() -> Optional.ofNullable(kometWebServer).ifPresent(server -> {
+            server.stop();
+            kometWebServer = null;
+            kometWeb.setServing(Optional.empty());
+            view.setMessage("Stopped serving Komet Web");
+        }));
+        kometWeb.setOnShowService(view::showService);
+        kometWeb.setOnOpenLink(uri -> getHostServices().showDocument(uri.toString()));
+        loadKometWeb();
+    }
+
+    /** Reads the Komet Web build downloaded, then asks Nexus for its newest. */
+    private void loadKometWeb() {
+        files.submit(() -> {
+            Optional<KometWebDownload.Installed> installed = KometWebDownload.installed(KometWebDownload.folder(settings));
+            Platform.runLater(() -> view.kometWeb().setInstalled(installed));
+            checkKometWebOnNexus();
+        });
+    }
+
+    /** Asks Nexus for its newest Komet Web build, for the Komet Web tab. */
+    private void checkKometWebOnNexus() {
+        checks.submit(() -> {
+            try {
+                Optional<KometWebDownload.Offer> offer = KometWebDownload.newest(RepositoryHttpClients.newClient(), KometReleases.PUBLIC_URL);
+                boolean placed = offer.map(found -> KometWebDownload.placed(KometWebDownload.folder(settings), found)).orElse(false);
+                Platform.runLater(() -> view.kometWeb().setNexus(offer, placed, offer.isPresent() ? Optional.empty()
+                        : Optional.of("no Komet Web build is deployed there")));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (Exception e) {
+                Platform.runLater(() -> view.kometWeb().setNexus(Optional.empty(), false, Optional.of(String.valueOf(e.getMessage()))));
+            }
+        });
+    }
+
+    /**
+     * Asks Nexus whether it has a newer Komet Web than the one downloaded, for the Notices screen. With none
+     * downloaded there is nothing to say; a check that fails leaves the notice as it was.
+     */
+    private void checkKometWebUpdate() {
+        Path folder = KometWebDownload.folder(settings);
+        if (KometWebDownload.installed(folder).isEmpty()) {
+            Platform.runLater(() -> view.setKometWebUpdate(Optional.empty()));
+            return;
+        }
+        try {
+            Optional<KometWebDownload.Update> update = KometWebDownload.newest(RepositoryHttpClients.newClient(), KometReleases.PUBLIC_URL)
+                    .flatMap(offer -> KometWebDownload.update(folder, offer));
+            Platform.runLater(() -> view.setKometWebUpdate(update));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception e) {
+            // The notice stays as it was until Nexus answers.
+        }
+    }
+
+    /**
+     * Downloads a Komet Web build from Nexus into the folder beside the Komets installed, then, when given a port,
+     * serves it there.
+     */
+    private void downloadKometWeb(KometWebDownload.Offer offer, java.util.OptionalInt thenServeOn) {
+        if (!kometWebDownloading.compareAndSet(false, true)) {
+            return;
+        }
+        KometWebPane kometWeb = view.kometWeb();
+        kometWeb.setDownloading(true);
+        view.setKometWebDownloading(true);
+        Transfer transfer = new Transfer("Komet Web " + offer.fileVersion() + " from Nexus");
+        view.showTransfer(transfer, Optional.empty());
+        Path folder = KometWebDownload.folder(settings);
+        submitTransfer(() -> {
+            try {
+                if (!transfer.started()) {
+                    return;
+                }
+                KometWebDownload.Installed installed = KometWebDownload.download(RepositoryHttpClients.newClient(), offer, folder,
+                        settings.localRepository(), transfer, transfer::cancelWith, path -> {
+                            KometWebServer server = kometWebServer;
+                            return server != null && server.root().equals(path.toAbsolutePath().normalize());
+                        });
+                transfer.finished(Transfer.State.DONE, "Downloaded Komet Web " + offer.fileVersion() + " to " + Names.of(folder));
+                Platform.runLater(() -> {
+                    view.setMessage("Downloaded Komet Web " + offer.version() + " to " + folder);
+                    kometWeb.setInstalled(Optional.of(installed));
+                    thenServeOn.ifPresent(this::startKometWeb);
+                });
+            } catch (CancellationException e) {
+                transfer.finished(Transfer.State.CANCELLED, "Cancelled. The part already downloaded is kept, so the next try continues from there.");
+            } catch (Exception e) {
+                transfer.finished(Transfer.State.FAILED, "Could not download Komet Web: " + e.getMessage());
+                Platform.runLater(() -> kometWeb.setRefusals(List.of("Could not download Komet Web: " + e.getMessage())));
+            } finally {
+                kometWebDownloading.set(false);
+                Optional<KometWebDownload.Update> update = KometWebDownload.update(folder, offer);
+                Platform.runLater(() -> {
+                    kometWeb.setDownloading(false);
+                    view.setKometWebDownloading(false);
+                    view.setKometWebUpdate(update);
+                    loadKometWeb();
+                });
+            }
+        });
+    }
+
+    /**
+     * Serves the Komet Web build downloaded on a port and opens it in the browser; with none downloaded, downloads
+     * the newest from Nexus first. It calls the service the Service tab started, on whatever port that runs.
+     */
+    private void startKometWeb(int port) {
+        if (kometWebServer != null) {
+            view.kometWeb().setRefusals(List.of("Komet Web is already served. Stop it first."));
+            return;
+        }
+        servicePreferences.put(DashboardPreferences.Key.KOMET_WEB_PORT, String.valueOf(port));
+        files.submit(() -> {
+            Optional<KometWebDownload.Installed> installed = KometWebDownload.installed(KometWebDownload.folder(settings));
+            if (installed.isEmpty()) {
+                try {
+                    Optional<KometWebDownload.Offer> offer = KometWebDownload.newest(RepositoryHttpClients.newClient(), KometReleases.PUBLIC_URL);
+                    Platform.runLater(() -> offer.ifPresentOrElse(found -> downloadKometWeb(found, java.util.OptionalInt.of(port)),
+                            () -> view.kometWeb().setRefusals(List.of("No Komet Web is downloaded, and Nexus has none to download."))));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } catch (Exception e) {
+                    Platform.runLater(() -> view.kometWeb().setRefusals(List.of("Could not ask Nexus for Komet Web: " + e.getMessage())));
+                }
+                return;
+            }
+            if (!TinkarService.portFree(port)) {
+                Platform.runLater(() -> view.kometWeb().setRefusals(List.of("Port " + port + " is in use. Choose another.")));
+                return;
+            }
+            try {
+                KometWebServer server = KometWebServer.start(installed.get().folder(), port, () -> Optional.ofNullable(serviceRun)
+                        .filter(run -> run.exitStatus().isEmpty())
+                        .map(run -> "http://localhost:" + run.launch().restPort()));
+                kometWebServer = server;
+                Platform.runLater(() -> {
+                    view.kometWeb().setServing(Optional.of(server));
+                    view.setMessage("Serving Komet Web " + installed.get().fileVersion() + " at " + server.url());
+                    getHostServices().showDocument(server.url().toString());
+                });
+            } catch (IOException e) {
+                Platform.runLater(() -> view.kometWeb().setRefusals(List.of("Could not serve Komet Web: " + e.getMessage())));
+            }
+        });
+    }
+
     /**
      * The JDK the service runs on: the one the person chose, else one of the release the build was made for,
      * from {@code JAVA_HOME} or, on macOS, {@code java_home}. Read off the window's thread.
@@ -1669,11 +1832,13 @@ public final class DashboardApp extends Application {
                 serviceRun = started;
                 started.onExit(() -> Platform.runLater(() -> {
                     view.service().refresh();
+                    view.kometWeb().setService(Optional.of(started));
                     view.setMessage(started.endedAsExpected() ? "tinkar-service stopped"
                             : "tinkar-service stopped before it was ready. Its log says why.");
                 }));
                 Platform.runLater(() -> {
                     view.service().setRun(Optional.of(started));
+                    view.kometWeb().setService(Optional.of(started));
                     view.setLastLog(started.log());
                     view.setMessage("Starting tinkar-service on " + Names.of(store.name()) + " with " + need.text());
                 });

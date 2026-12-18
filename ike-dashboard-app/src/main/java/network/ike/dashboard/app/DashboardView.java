@@ -203,6 +203,10 @@ public final class DashboardView extends BorderPane {
     private Optional<ServiceDownload.Update> serviceUpdate = Optional.empty();
     private Consumer<ServiceDownload.Offer> onDownloadService = offer -> { };
     private boolean serviceDownloading;
+    /** A newer Komet Web on Nexus than the one downloaded, when there is one. */
+    private Optional<KometWebDownload.Update> kometWebUpdate = Optional.empty();
+    private Consumer<KometWebDownload.Offer> onDownloadKometWeb = offer -> { };
+    private boolean kometWebDownloading;
     private boolean installing;
     private Optional<SelfUpdate.State> dashboard = Optional.empty();
     private Consumer<KometRelease> onUpdateDashboard = release -> { };
@@ -231,6 +235,10 @@ public final class DashboardView extends BorderPane {
     private final ToggleButton serviceTab = new ToggleButton("Service");
     private final ServicePane service = new ServicePane();
     private boolean showingService;
+    /** The Komet Web tab: Komet Web served from this machine, calling the service the Service tab started. */
+    private final ToggleButton kometWebTab = new ToggleButton("Komet Web");
+    private final KometWebPane kometWeb = new KometWebPane();
+    private boolean showingKometWeb;
     /** The Komet tab, laid out as the Knowledge Bases tab: the Komets on the left, the chosen one's detail. */
     private final ListView<KometInstallation> kometList = new ListView<>();
     private final VBox kometDetail = new VBox(10);
@@ -325,6 +333,9 @@ public final class DashboardView extends BorderPane {
         serviceTab.setToggleGroup(views);
         serviceTab.getStyleClass().add("center-pill");
         serviceTab.setMinWidth(Region.USE_PREF_SIZE);
+        kometWebTab.setToggleGroup(views);
+        kometWebTab.getStyleClass().add("center-pill");
+        kometWebTab.setMinWidth(Region.USE_PREF_SIZE);
         projectsTab.setToggleGroup(views);
         projectsTab.getStyleClass().add("center-pill");
         projectsTab.setMinWidth(Region.USE_PREF_SIZE);
@@ -348,11 +359,13 @@ public final class DashboardView extends BorderPane {
                 showKomets();
             } else if (now == serviceTab) {
                 showService();
+            } else if (now == kometWebTab) {
+                showKometWeb();
             } else {
                 showKnowledgeBases();
             }
         });
-        HBox views3 = new HBox(knowledgeBasesTab, projectsTab, kometsTab, serviceTab, noticesTab);
+        HBox views3 = new HBox(knowledgeBasesTab, projectsTab, kometsTab, serviceTab, kometWebTab, noticesTab);
         views3.setAlignment(Pos.CENTER);
         views3.setMaxWidth(Region.USE_PREF_SIZE);
         // Refresh is at the top right on every view, whichever is shown (KEC, 2026-11-08).
@@ -388,6 +401,7 @@ public final class DashboardView extends BorderPane {
                 showingKomets = false;
                 showingProjects = false;
                 showingService = false;
+                showingKometWeb = false;
                 knowledgeBasesTab.setSelected(true);
             }
             showDetail();
@@ -405,6 +419,7 @@ public final class DashboardView extends BorderPane {
                 showingKomets = false;
                 showingProjects = false;
                 showingService = false;
+                showingKometWeb = false;
                 knowledgeBasesTab.setSelected(true);
                 list.getSelectionModel().clearSelection();
             }
@@ -757,6 +772,35 @@ public final class DashboardView extends BorderPane {
      */
     public void setOnDownloadService(Consumer<ServiceDownload.Offer> action) {
         onDownloadService = action;
+    }
+
+    /**
+     * Offers a newer Komet Web than the one downloaded, on the Notices screen.
+     *
+     * @param update the newer build, or empty when there is none or none is downloaded
+     */
+    public void setKometWebUpdate(Optional<KometWebDownload.Update> update) {
+        kometWebUpdate = update;
+        refreshNotices();
+    }
+
+    /**
+     * Marks a Komet Web download as running, so its notice says so and is not started twice.
+     *
+     * @param downloading whether one is running
+     */
+    public void setKometWebDownloading(boolean downloading) {
+        kometWebDownloading = downloading;
+        refreshNotices();
+    }
+
+    /**
+     * What a notice's Download of a newer Komet Web does.
+     *
+     * @param action the action, given the build on Nexus
+     */
+    public void setOnDownloadKometWeb(Consumer<KometWebDownload.Offer> action) {
+        onDownloadKometWeb = action;
     }
 
     /**
@@ -1127,6 +1171,7 @@ public final class DashboardView extends BorderPane {
         showingKomets = false;
         showingProjects = false;
         showingService = false;
+        showingKometWeb = false;
         noticesTab.setSelected(true);
         list.getSelectionModel().clearSelection();
         unmanagedList.getSelectionModel().clearSelection();
@@ -1141,6 +1186,7 @@ public final class DashboardView extends BorderPane {
         showingKomets = false;
         showingProjects = false;
         showingService = false;
+        showingKometWeb = false;
         knowledgeBasesTab.setSelected(true);
         if (list.getSelectionModel().isEmpty() && unmanagedList.getSelectionModel().isEmpty()) {
             String last = lastChosen;
@@ -1165,6 +1211,7 @@ public final class DashboardView extends BorderPane {
         showingNotices = false;
         showingProjects = false;
         showingService = false;
+        showingKometWeb = false;
         kometsTab.setSelected(true);
         list.getSelectionModel().clearSelection();
         unmanagedList.getSelectionModel().clearSelection();
@@ -1179,6 +1226,7 @@ public final class DashboardView extends BorderPane {
         lastChosen = selected().map(KnowledgeBaseFamily::name).orElse(lastChosen);
         showingProjects = true;
         showingService = false;
+        showingKometWeb = false;
         showingKomets = false;
         showingNotices = false;
         projectsTab.setSelected(true);
@@ -1194,6 +1242,7 @@ public final class DashboardView extends BorderPane {
     public void showService() {
         lastChosen = selected().map(KnowledgeBaseFamily::name).orElse(lastChosen);
         showingService = true;
+        showingKometWeb = false;
         showingProjects = false;
         showingKomets = false;
         showingNotices = false;
@@ -1220,6 +1269,41 @@ public final class DashboardView extends BorderPane {
      */
     public ServicePane service() {
         return service;
+    }
+
+    /**
+     * Shows the Komet Web tab, across the window: Komet Web served from this machine, calling the service the
+     * Service tab started. The knowledge base chosen stays chosen.
+     */
+    public void showKometWeb() {
+        lastChosen = selected().map(KnowledgeBaseFamily::name).orElse(lastChosen);
+        showingKometWeb = true;
+        showingService = false;
+        showingProjects = false;
+        showingKomets = false;
+        showingNotices = false;
+        kometWebTab.setSelected(true);
+        list.getSelectionModel().clearSelection();
+        unmanagedList.getSelectionModel().clearSelection();
+        showDetail();
+    }
+
+    /**
+     * Whether the Komet Web tab is shown.
+     *
+     * @return {@code true} when it is
+     */
+    public boolean showingKometWeb() {
+        return showingKometWeb;
+    }
+
+    /**
+     * The Komet Web tab.
+     *
+     * @return the tab's pane
+     */
+    public KometWebPane kometWeb() {
+        return kometWeb;
     }
 
     /**
@@ -1413,7 +1497,7 @@ public final class DashboardView extends BorderPane {
         boolean changed = !List.copyOf(statuses).equals(sync.get(store));
         sync.put(store, List.copyOf(statuses));
         refreshNotices();
-        if (changed && !showingNotices && !showingKomets && !showingProjects && !showingService) {
+        if (changed && !showingNotices && !showingKomets && !showingProjects && !showingService && !showingKometWeb) {
             showDetail();                                // the chosen folder lists its repositories
         }
     }
@@ -1470,7 +1554,7 @@ public final class DashboardView extends BorderPane {
     private void refreshNotices() {
         notices = Notices.compute(new Notices.Inputs(families, List.copyOf(unmanaged), statuses, nexusChecked, komets, kometRelease,
                 catalogLoaded ? Optional.of(catalog) : Optional.empty(), sync, collections, newOnNexus, dashboard, trialCopies,
-                Instant.now(), nexusLogin, serviceUpdate), dismissed);
+                Instant.now(), nexusLogin, serviceUpdate, kometWebUpdate), dismissed);
         // The list of trial copies stays open while one of them is moved to the Trash, though its notice's id changes.
         opened = opened.filter(id -> id.startsWith(TRIAL_COPIES_NOTICE))
                 .flatMap(id -> notices.stream().map(Notice::id).filter(next -> next.startsWith(TRIAL_COPIES_NOTICE)).findFirst())
@@ -2214,6 +2298,7 @@ public final class DashboardView extends BorderPane {
                 case NoticeAction.Download(Coordinate coordinate, String classifier) -> transferring(downloadKey(coordinate, classifier));
                 case NoticeAction.InstallCopy(Coordinate coordinate, String classifier) -> transferring(downloadKey(coordinate, classifier));
                 case NoticeAction.DownloadService(ServiceDownload.Offer offer) -> serviceDownloading;
+                case NoticeAction.DownloadKometWeb(KometWebDownload.Offer offer) -> kometWebDownloading;
                 default -> false;
             };
             boolean upgrading = action instanceof NoticeAction.Upgrade(KnowledgeBase store, Coordinate c, String k)
@@ -2436,6 +2521,7 @@ public final class DashboardView extends BorderPane {
             }
             case NoticeAction.InstallKomet(KometRelease release) -> onInstallKomet.accept(release);
             case NoticeAction.DownloadService(ServiceDownload.Offer offer) -> onDownloadService.accept(offer);
+            case NoticeAction.DownloadKometWeb(KometWebDownload.Offer offer) -> onDownloadKometWeb.accept(offer);
             case NoticeAction.UpdateDashboard(KometRelease release) -> onUpdateDashboard.accept(release);
             case NoticeAction.MoveDashboard() -> onMoveDashboard.run();
             case NoticeAction.SignIn() -> onSignIn.run();
@@ -2991,7 +3077,7 @@ public final class DashboardView extends BorderPane {
         listings.setAll(families.stream().sorted(order).toList());
         updateBanner();
         refreshNotices();
-        if ((showingNotices || showingKomets || showingProjects || showingService) && keep == null) {
+        if ((showingNotices || showingKomets || showingProjects || showingService || showingKometWeb) && keep == null) {
             return;
         }
         Optional<KnowledgeBaseFamily> again = shown.stream().filter(family -> family.name().equals(keep)).findFirst()
@@ -3006,6 +3092,10 @@ public final class DashboardView extends BorderPane {
     private void showDetail() {
         if (showingService) {
             setCenter(service);
+            return;
+        }
+        if (showingKometWeb) {
+            setCenter(kometWeb);
             return;
         }
         if (showingProjects) {

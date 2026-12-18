@@ -99,6 +99,18 @@ public sealed interface NoticeAction {
     }
 
     /**
+     * Download a newer Komet Web build from Nexus, for the Komet Web tab.
+     *
+     * @param offer the build
+     */
+    record DownloadKometWeb(KometWebDownload.Offer offer) implements NoticeAction {
+        @Override
+        public String label() {
+            return "Download";
+        }
+    }
+
+    /**
      * Install a Komet build beside the ones installed.
      *
      * @param release the build

@@ -47,6 +47,7 @@ class DashboardPreferencesTest {
                 Map.entry(DashboardPreferences.Key.SERVICE_STORE, "serviceStore"),
                 Map.entry(DashboardPreferences.Key.SERVICE_REST_PORT, "serviceRestPort"),
                 Map.entry(DashboardPreferences.Key.SERVICE_GRPC_PORT, "serviceGrpcPort"),
+                Map.entry(DashboardPreferences.Key.KOMET_WEB_PORT, "kometWebPort"),
                 Map.entry(DashboardPreferences.Key.HEAP_SPINED64_SHARE, "spined64Share"),
                 Map.entry(DashboardPreferences.Key.HEAP_ROCKS_SHARE, "rocksShare"),
                 Map.entry(DashboardPreferences.Key.HEAP_CACHE_SHARE, "cacheShare"),

@@ -156,8 +156,41 @@ public final class ServiceDownload {
      * @throws InterruptedException if interrupted
      */
     public static Optional<Offer> newest(HttpClient http, String repositoryUrl) throws IOException, InterruptedException {
+        return newestDeploy(http, repositoryUrl, GROUP, ARTIFACT, "", "jar").map(found -> new Offer(found.version(),
+                found.fileVersion(), found.uri(), found.deployed(), found.sizeBytes(), found.sha1()));
+    }
+
+    /**
+     * The newest deploy of a file on Nexus, of a main-line snapshot.
+     *
+     * @param version     the snapshot version, such as {@code 1.0.5-SNAPSHOT}
+     * @param fileVersion the deploy's timestamped version, such as {@code 1.0.5-20261217.151136-30}
+     * @param uri         where the file is
+     * @param deployed    when it was deployed
+     * @param sizeBytes   its size, or -1 when Nexus did not say
+     * @param sha1        the SHA-1 Nexus keeps beside it
+     */
+    record Found(String version, String fileVersion, URI uri, Instant deployed, long sizeBytes, String sha1) {
+    }
+
+    /**
+     * The newest main-line snapshot of an artifact that has the file asked for, with the SHA-1 Nexus keeps beside it.
+     * Shared by tinkar-service's jar and Komet Web's zip ({@link KometWebDownload}).
+     *
+     * @param http          the client
+     * @param repositoryUrl the repository
+     * @param group         the group
+     * @param artifact      the artifact
+     * @param classifier    the classifier, empty for none
+     * @param extension     the extension, such as {@code jar}
+     * @return the deploy, or empty when none is deployed
+     * @throws IOException          if Nexus cannot be asked, or published no checksum
+     * @throws InterruptedException if interrupted
+     */
+    static Optional<Found> newestDeploy(HttpClient http, String repositoryUrl, String group, String artifact,
+                                        String classifier, String extension) throws IOException, InterruptedException {
         String base = repositoryUrl.endsWith("/") ? repositoryUrl : repositoryUrl + "/";
-        String directory = base + GROUP.replace('.', '/') + "/" + ARTIFACT + "/";
+        String directory = base + group.replace('.', '/') + "/" + artifact + "/";
         Optional<byte[]> metadata = get(http, URI.create(directory + "maven-metadata.xml"));
         if (metadata.isEmpty()) {
             return Optional.empty();
@@ -168,19 +201,20 @@ public final class ServiceDownload {
                 continue;
             }
             Optional<SnapshotMetadata.Deploy> deploy = SnapshotMetadata.newest(
-                    new ByteArrayInputStream(versionMetadata.get()), "", "jar");
+                    new ByteArrayInputStream(versionMetadata.get()), classifier, extension);
             if (deploy.isEmpty()) {
                 continue;
             }
-            URI jar = URI.create(directory + version + "/" + ARTIFACT + "-" + deploy.get().value() + ".jar");
-            String checksum = get(http, URI.create(jar + ".sha1"))
+            URI file = URI.create(directory + version + "/" + artifact + "-" + deploy.get().value()
+                    + (classifier.isEmpty() ? "" : "-" + classifier) + "." + extension);
+            String checksum = get(http, URI.create(file + ".sha1"))
                     .map(bytes -> new String(bytes, java.nio.charset.StandardCharsets.US_ASCII).strip())
                     .map(text -> text.split("\\s+")[0]).filter(text -> text.matches("[0-9a-fA-F]{40}"))
-                    .orElseThrow(() -> new IOException("Nexus published no checksum for " + jar
+                    .orElseThrow(() -> new IOException("Nexus published no checksum for " + file
                             + "; the dashboard runs nothing it cannot check"));
-            HttpResponse<Void> head = http.send(HttpRequest.newBuilder(jar).timeout(TIMEOUT)
+            HttpResponse<Void> head = http.send(HttpRequest.newBuilder(file).timeout(TIMEOUT)
                     .method("HEAD", HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.discarding());
-            return Optional.of(new Offer(version, deploy.get().value(), jar, deploy.get().updated(),
+            return Optional.of(new Found(version, deploy.get().value(), file, deploy.get().updated(),
                     head.statusCode() == 200 ? head.headers().firstValueAsLong("Content-Length").orElse(-1) : -1, checksum));
         }
         return Optional.empty();
