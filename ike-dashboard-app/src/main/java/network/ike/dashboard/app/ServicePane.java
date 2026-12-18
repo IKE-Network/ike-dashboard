@@ -373,6 +373,18 @@ public final class ServicePane extends javafx.scene.layout.BorderPane {
     }
 
     /**
+     * The gRPC port of the service this dashboard runs, while it is starting or answering: what the Komet
+     * tab offers to open (IKE-Network/ike-issues#1488).
+     *
+     * @return the port; empty when no service of the dashboard's is running
+     */
+    public Optional<Integer> runningGrpcPort() {
+        return run.filter(current -> current.state() == ServiceRun.State.STARTING
+                        || current.state() == ServiceRun.State.READY)
+                .map(current -> current.launch().grpcPort());
+    }
+
+    /**
      * Says why the service did not start.
      *
      * @param reasons the reasons

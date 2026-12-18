@@ -108,6 +108,12 @@ public final class DashboardPreferences {
         SERVICE_GRPC_PORT(Node.DASHBOARD, "serviceGrpcPort"),
         /** The port Komet Web was last served on. */
         KOMET_WEB_PORT(Node.DASHBOARD, "kometWebPort"),
+        /** What the Komet tab's Open opens: {@code knowledge-base} or {@code grpc} (IKE-Network/ike-issues#1488). */
+        KOMET_OPENS(Node.DASHBOARD, "kometOpens"),
+        /** The address of the gRPC service the Komet tab last opened. */
+        KOMET_GRPC_HOST(Node.DASHBOARD, "kometGrpcHost"),
+        /** The port of the gRPC service the Komet tab last opened. */
+        KOMET_GRPC_PORT(Node.DASHBOARD, "kometGrpcPort"),
         /** Heap, as a share of a spined store's size. */
         HEAP_SPINED64_SHARE(Node.HEAP, "spined64Share"),
         /** Heap, as a share of a Rocks store's size. */

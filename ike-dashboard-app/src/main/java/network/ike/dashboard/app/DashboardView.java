@@ -185,6 +185,16 @@ public final class DashboardView extends BorderPane {
     private Path lastLog;
 
     private BiConsumer<KometInstallation, KnowledgeBase> onOpen = (komet, knowledgeBase) -> { };
+    /** Opens a tinkar-service over gRPC in a Komet: the Komet tab's <em>A gRPC service</em> (ike-issues#1488). */
+    private BiConsumer<KometInstallation, KometService> onOpenService = (komet, service) -> { };
+    /** Told when the person moves the Komet tab between a knowledge base and a gRPC service. */
+    private Consumer<Boolean> onOpensServiceChange = service -> { };
+    /** Whether the Komet tab's Open opens a gRPC service rather than a knowledge base. */
+    private boolean opensService;
+    /** The gRPC service's address as the Komet tab shows it, typed or remembered. */
+    private String serviceHost = KometService.DEFAULT_HOST;
+    /** The gRPC service's port as the Komet tab shows it, typed or remembered. */
+    private String servicePort = String.valueOf(KometService.DEFAULT_PORT);
     private BiFunction<KometInstallation, KnowledgeBase, Optional<HeapSizing.Plan>> heapPlanner =
             (komet, knowledgeBase) -> Optional.empty();
     private Consumer<KnowledgeBase> onEditHeap = knowledgeBase -> { };
@@ -680,6 +690,101 @@ public final class DashboardView extends BorderPane {
      */
     boolean withDriver() {
         return developerOptions && withDriver;
+    }
+
+    /** The id of the Komet tab's choice to open a gRPC service. */
+    static final String OPENS_SERVICE_ID = "komet-opens-service";
+
+    /** The id of the Komet tab's choice to open a knowledge base. */
+    static final String OPENS_KNOWLEDGE_BASE_ID = "komet-opens-knowledge-base";
+
+    /** The id of the gRPC service's address field. */
+    static final String SERVICE_HOST_ID = "komet-service-host";
+
+    /** The id of the gRPC service's port field. */
+    static final String SERVICE_PORT_ID = "komet-service-port";
+
+    /** The id of the Open that opens the gRPC service. */
+    static final String OPEN_SERVICE_ID = "komet-open-service";
+
+    /** The Komet tab's choice between opening a knowledge base and opening a gRPC service. */
+    private Node opensChoice() {
+        ToggleGroup group = new ToggleGroup();
+        javafx.scene.control.RadioButton knowledgeBase = new javafx.scene.control.RadioButton("A knowledge base");
+        knowledgeBase.setId(OPENS_KNOWLEDGE_BASE_ID);
+        javafx.scene.control.RadioButton service = new javafx.scene.control.RadioButton("A gRPC service");
+        service.setId(OPENS_SERVICE_ID);
+        knowledgeBase.setToggleGroup(group);
+        service.setToggleGroup(group);
+        (opensService ? service : knowledgeBase).setSelected(true);
+        Tooltip.install(service, new Tooltip("Komet reads and writes through a running tinkar-service, over"
+                + " gRPC, instead of opening a knowledge base folder."));
+        group.selectedToggleProperty().addListener((observed, was, now) -> {
+            if (now == null) {
+                return;
+            }
+            boolean chosen = now == service;
+            if (chosen != opensService) {
+                opensService = chosen;
+                onOpensServiceChange.accept(chosen);
+                Platform.runLater(this::showKometDetail);
+            }
+        });
+        Label opens = new Label("Open");
+        opens.setStyle(MUTED);
+        HBox row = new HBox(12, opens, knowledgeBase, service);
+        row.setAlignment(Pos.CENTER_LEFT);
+        row.setPadding(new Insets(6, 0, 0, 0));
+        return row;
+    }
+
+    /**
+     * The Komet tab's Open for a gRPC service: its address and port, what a Komet older than
+     * {@value KometService#SINCE} does with it, and the service this dashboard runs, when there is one.
+     */
+    private List<Node> serviceOpenParts(KometInstallation komet) {
+        TextField host = new TextField(serviceHost);
+        host.setId(SERVICE_HOST_ID);
+        host.setPromptText(KometService.DEFAULT_HOST);
+        host.setPrefColumnCount(16);
+        host.textProperty().addListener((observed, was, now) -> serviceHost = now);
+        TextField port = new TextField(servicePort);
+        port.setId(SERVICE_PORT_ID);
+        port.setPromptText(String.valueOf(KometService.DEFAULT_PORT));
+        port.setPrefColumnCount(5);
+        port.textProperty().addListener((observed, was, now) -> servicePort = now);
+        Button open = new Button("Open");
+        open.setId(OPEN_SERVICE_ID);
+        open.setDefaultButton(true);
+        open.setStyle("-fx-font-size: 14px; -fx-padding: 6 28 6 28;");
+        open.setOnAction(event -> KometService.problem(host.getText(), port.getText()).ifPresentOrElse(
+                this::setMessage,
+                () -> onOpenService.accept(komet, KometService.of(host.getText(), port.getText()).orElseThrow())));
+        Label at = new Label("the gRPC service at");
+        Label colon = new Label(":");
+        Label in = new Label("in this Komet");
+        in.setStyle(MUTED);
+        FlowPane openRow = new FlowPane(8, 6, open, at, host, colon, port, in);
+        openRow.setAlignment(Pos.CENTER_LEFT);
+        openRow.setRowValignment(VPos.CENTER);
+        openRow.setPadding(new Insets(6, 0, 0, 0));
+        List<Node> parts = new java.util.ArrayList<>(List.of(openRow));
+        service().runningGrpcPort().ifPresent(local -> {
+            Hyperlink use = new Hyperlink("Use the service this dashboard runs, at " + KometService.DEFAULT_HOST + ":" + local);
+            use.setOnAction(event -> {
+                host.setText(KometService.DEFAULT_HOST);
+                port.setText(String.valueOf(local));
+            });
+            parts.add(use);
+        });
+        if (!KometService.takesArgument(komet)) {
+            parts.add(muted("Komet " + komet.version() + " shows its picker first: choose Connect to gRPC service there."
+                    + (KometLauncher.takesOptions(komet) ? " It connects to this address."
+                    : " Type this address in its Service URL.")
+                    + " Komet " + KometService.SINCE + " or later opens the service directly."));
+        }
+        parts.add(muted("Komet works on the data in the service; nothing is opened on this computer."));
+        return parts;
     }
 
     /** The id of the Open rows' check box that starts Komet with its UI driver. */
@@ -1948,10 +2053,16 @@ public final class DashboardView extends BorderPane {
             kometDetail.getChildren().add(muted("It is running now."));
         }
 
+        // What Open opens: a knowledge base folder, or a tinkar-service over gRPC (IKE-Network/ike-issues#1488).
+        kometDetail.getChildren().add(opensChoice());
         // Open a knowledge base in this Komet then and there, without changing which Komet it is set to.
         List<KnowledgeBase> openable = families.stream().map(KnowledgeBaseFamily::latest).flatMap(Optional::stream)
                 .filter(copy -> LauncherChoice.reads(komet, copy)).toList();
-        if (!openable.isEmpty()) {
+        if (opensService) {
+            kometDetail.getChildren().addAll(serviceOpenParts(komet));
+        } else if (openable.isEmpty()) {
+            kometDetail.getChildren().add(muted("No knowledge base here opens in Komet " + komet.version() + "."));
+        } else {
             ChoiceBox<KnowledgeBase> which = new ChoiceBox<>();
             which.getItems().setAll(openable);
             which.setConverter(new javafx.util.StringConverter<>() {
@@ -2926,6 +3037,39 @@ public final class DashboardView extends BorderPane {
      */
     public void setOnOpen(BiConsumer<KometInstallation, KnowledgeBase> action) {
         onOpen = action;
+    }
+
+    /**
+     * What opening a gRPC service does, given the Komet and the service (IKE-Network/ike-issues#1488).
+     *
+     * @param action the action
+     */
+    public void setOnOpenService(BiConsumer<KometInstallation, KometService> action) {
+        onOpenService = action;
+    }
+
+    /**
+     * What the Komet tab does when the person moves its Open between a knowledge base and a gRPC service.
+     *
+     * @param action given {@code true} for a gRPC service
+     */
+    public void setOnOpensServiceChange(Consumer<Boolean> action) {
+        onOpensServiceChange = action;
+    }
+
+    /**
+     * What the Komet tab's Open opens, as remembered: a knowledge base or a gRPC service, and the service's
+     * address and port.
+     *
+     * @param service whether it opens a gRPC service
+     * @param host    the service's address
+     * @param port    the service's port
+     */
+    public void setKometOpens(boolean service, String host, String port) {
+        opensService = service;
+        serviceHost = host;
+        servicePort = port;
+        showKometDetail();
     }
 
     /**

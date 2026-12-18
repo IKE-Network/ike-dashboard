@@ -201,6 +201,71 @@ class DashboardViewKometsTest {
         write(drawn.get(30, TimeUnit.SECONDS), Path.of("target", "dashboard-komet-choice.png"));
     }
 
+    @Test
+    void theKometTabOpensAGrpcServiceAtTheAddressAndPortGiven() throws Exception {
+        CompletableFuture<List<String>> serviceWords = new CompletableFuture<>();
+        CompletableFuture<List<String>> refusedWords = new CompletableFuture<>();
+        CompletableFuture<String> opened = new CompletableFuture<>();
+        CompletableFuture<List<Boolean>> changes = new CompletableFuture<>();
+        Platform.runLater(() -> {
+            try {
+                List<Boolean> told = new java.util.ArrayList<>();
+                List<String> opens = new java.util.ArrayList<>();
+                DashboardView view = new DashboardView();
+                view.setKomets(List.of(NEWEST, OLDER));
+                view.setFamilies(List.of(new KnowledgeBaseFamily("pizza-kb", List.of(store("pizza-kb", "3")))));
+                view.setOnOpensServiceChange(told::add);
+                view.setOnOpenService((komet, service) -> opens.add(komet.version() + " " + service.text()));
+                new Scene(view, 1080, 640);
+                view.showKomets();
+                view.applyCss();
+                view.layout();
+                assertThat(view.lookup("#" + DashboardView.SERVICE_HOST_ID)).as("a knowledge base is the first choice").isNull();
+
+                ((javafx.scene.control.RadioButton) view.lookup("#" + DashboardView.OPENS_SERVICE_ID)).fire();
+                waitForFx();
+                view.applyCss();
+                view.layout();
+                javafx.scene.control.TextField host = (javafx.scene.control.TextField) view.lookup("#" + DashboardView.SERVICE_HOST_ID);
+                javafx.scene.control.TextField port = (javafx.scene.control.TextField) view.lookup("#" + DashboardView.SERVICE_PORT_ID);
+                assertThat(host.getText()).isEqualTo("localhost");
+                assertThat(port.getText()).isEqualTo("9095");
+                serviceWords.complete(Words.of(view));
+
+                port.setText("nine");
+                ((Button) view.lookup("#" + DashboardView.OPEN_SERVICE_ID)).fire();
+                view.applyCss();
+                view.layout();
+                refusedWords.complete(Words.of(view));
+                assertThat(opens).as("a port that is not a number opens nothing").isEmpty();
+
+                host.setText("10.0.0.5");
+                port.setText("9096");
+                ((Button) view.lookup("#" + DashboardView.OPEN_SERVICE_ID)).fire();
+                opened.complete(String.join(",", opens));
+                changes.complete(List.copyOf(told));
+            } catch (Exception | AssertionError e) {
+                for (CompletableFuture<?> future : List.of(serviceWords, refusedWords, opened, changes)) {
+                    future.completeExceptionally(e);
+                }
+            }
+        });
+
+        assertThat(serviceWords.get(30, TimeUnit.SECONDS)).contains("the gRPC service at", "in this Komet",
+                "Komet works on the data in the service; nothing is opened on this computer.")
+                .anyMatch(text -> text.startsWith("Komet 26.1108.1917 shows its picker first: choose Connect to gRPC service"));
+        assertThat(refusedWords.get(30, TimeUnit.SECONDS)).contains("nine is not a port number.");
+        assertThat(opened.get(30, TimeUnit.SECONDS)).isEqualTo("26.1108.1917 10.0.0.5:9096");
+        assertThat(changes.get(30, TimeUnit.SECONDS)).containsExactly(true);
+    }
+
+    /** Runs what the FX thread has queued, from the FX thread: a nested event loop until it is done. */
+    private static void waitForFx() {
+        Object key = new Object();
+        Platform.runLater(() -> Platform.exitNestedEventLoop(key, null));
+        Platform.enterNestedEventLoop(key);
+    }
+
     private static KometInstallation komet(String version) {
         Path bundle = Path.of("/Applications/IKE/Komet-test-does-not-exist/komet-" + version + ".app");
         return new KometInstallation("Komet Desktop " + version, version, bundle, bundle.resolve("Contents/MacOS/Komet"));

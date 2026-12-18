@@ -170,6 +170,57 @@ public final class KometLauncher {
     }
 
     /**
+     * The command that opens a tinkar-service over gRPC in a Komet (IKE-Network/ike-issues#1488). A Komet
+     * older than {@value KometService#SINCE} ignores the argument and shows its picker.
+     *
+     * @param komet   the Komet to start
+     * @param service the service to open
+     * @return the command and its arguments
+     */
+    public static List<String> command(KometInstallation komet, KometService service) {
+        return List.of(komet.executable().toString(), service.argument());
+    }
+
+    /**
+     * The variables that start a Komet on a tinkar-service: Komet's own heap, since the data stays in the
+     * service, and, where the Komet takes options, the properties that point its gRPC datastore at the
+     * service, for the picker of a Komet that does not take {@code --grpc}.
+     *
+     * @param komet   the Komet to start
+     * @param service the service to open
+     * @param openAs  who Komet is opened as
+     * @return the variables the launcher is given
+     */
+    static Map<String, String> serviceEnvironment(KometInstallation komet, KometService service, OpenAs openAs) {
+        Map<String, String> environment = takesOptions(komet)
+                ? RunningKomets.withOption(Map.of(), service.javaOptions())
+                : Map.of();
+        return launcherEnvironment(komet, environment, openAs);
+    }
+
+    /**
+     * Starts the Komet on a tinkar-service over gRPC, and says which process was started.
+     *
+     * @param komet     the Komet to start
+     * @param service   the service to open
+     * @param openAs    who Komet is opened as
+     * @param logFolder where its log goes
+     * @return the log file the process writes to, and the process
+     * @throws IOException if the process cannot be started
+     */
+    public static Started start(KometInstallation komet, KometService service, OpenAs openAs, Path logFolder)
+            throws IOException {
+        Files.createDirectories(logFolder);
+        String name = service.text().replaceAll("[^A-Za-z0-9.-]", "-");
+        Path log = logFolder.resolve("komet-grpc-" + name + "-" + LocalDateTime.now().format(STAMP) + ".log");
+        ProcessBuilder builder = new ProcessBuilder(openedAs(komet, command(komet, service), openAs))
+                .redirectErrorStream(true)
+                .redirectOutput(log.toFile());
+        builder.environment().putAll(serviceEnvironment(komet, service, openAs));
+        return new Started(log, builder.start().pid());
+    }
+
+    /**
      * The command that loads a knowledge base's unregistered change sets in a Komet with no window:
      * {@code ChangeSetLoadCommand} in komet-desktop. The same load every open of the store runs, so a
      * clean run says the store opens and holds every change set carried into it.

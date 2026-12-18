@@ -86,6 +86,12 @@ public final class DashboardApp extends Application {
     /** Transfers under way at once; the next waits its turn, saying so. */
     static final int TRANSFERS_AT_ONCE = 3;
 
+    /** {@link DashboardPreferences.Key#KOMET_OPENS} when the Komet tab opens a gRPC service. */
+    static final String SERVICE_OPENS = "grpc";
+
+    /** {@link DashboardPreferences.Key#KOMET_OPENS} when the Komet tab opens a knowledge base. */
+    static final String KNOWLEDGE_BASE_OPENS = "knowledge-base";
+
     /**
      * Reading {@code ~/Solor} and the installed Komets, and every check that needs the network, in order.
      * Its own thread, so Refresh and the hourly check never wait behind a transfer.
@@ -297,6 +303,17 @@ public final class DashboardApp extends Application {
         view.setOnSortChange(recent -> preferences.putBoolean(DashboardPreferences.Key.SORT_RECENT, recent));
         view.setOnRefresh(this::refresh);
         view.setOnOpen(this::open);
+        // The Komet tab opens a knowledge base or a gRPC service (IKE-Network/ike-issues#1488), kept between runs.
+        view.setKometOpens(preferences.get(DashboardPreferences.Key.KOMET_OPENS).filter(SERVICE_OPENS::equals).isPresent(),
+                preferences.get(DashboardPreferences.Key.KOMET_GRPC_HOST).orElse(KometService.DEFAULT_HOST),
+                preferences.get(DashboardPreferences.Key.KOMET_GRPC_PORT).orElse(String.valueOf(KometService.DEFAULT_PORT)));
+        view.setOnOpensServiceChange(service -> preferences.put(DashboardPreferences.Key.KOMET_OPENS,
+                service ? SERVICE_OPENS : KNOWLEDGE_BASE_OPENS));
+        view.setOnOpenService((komet, service) -> {
+            preferences.put(DashboardPreferences.Key.KOMET_GRPC_HOST, service.host());
+            preferences.put(DashboardPreferences.Key.KOMET_GRPC_PORT, String.valueOf(service.port()));
+            openService(komet, service);
+        });
         view.setHeapPlanner((komet, knowledgeBase) -> Optional.of(heapPlan(komet, knowledgeBase)));
         view.setOnEditHeap(this::editHeap);
         view.browser().setHeapRule(HeapSizing.Rule.read(heapPreferences));
@@ -1434,6 +1451,24 @@ public final class DashboardApp extends Application {
             view.setMessage(opening + driverPort.map(port -> ", with the UI driver on port " + port).orElse(""));
             view.heapChanged();
             driverPort.ifPresent(port -> awaitDriver(port, started.pid(), komet.version()));
+        } catch (Exception e) {
+            view.setMessage("Could not start Komet " + komet.version() + ": " + e.getMessage());
+        }
+    }
+
+    /**
+     * Opens a tinkar-service over gRPC in a Komet (IKE-Network/ike-issues#1488): Komet's own heap, since the
+     * data stays in the service, as the person with the assistant the file of authors names.
+     */
+    private void openService(KometInstallation komet, KometService service) {
+        try {
+            OpenAs openAs = OpenAs.of(Authors.current(), OpenAs.Assistant.NAMED);
+            KometLauncher.Started started = KometLauncher.start(komet, service, openAs, settings.logFolder());
+            view.setLastLog(started.log());
+            view.setMessage(KometService.takesArgument(komet)
+                    ? "Opening the gRPC service at " + service.text() + " in Komet " + komet.version()
+                    : "Starting Komet " + komet.version() + ": choose Connect to gRPC service in its picker, for "
+                    + service.text());
         } catch (Exception e) {
             view.setMessage("Could not start Komet " + komet.version() + ": " + e.getMessage());
         }
