@@ -110,6 +110,28 @@ public final class UnsavedWork {
      * @return what is saved nowhere else
      */
     public static Report of(Optional<RepositorySync.Git> git, Path store) {
+        return of(git, store, changeSet -> true);
+    }
+
+    /**
+     * Reads what a copy contains that is saved nowhere else and is not in the folder it was copied from
+     * either: what a reset of a trial copy puts at stake ({@link StoreReset}; KEC, 2026-12-20), since the
+     * new copy has everything that folder has. A change set is immutable and named once, so one at the same
+     * place in both folders is the same change set, and is not counted. A git repository is reported as it
+     * is in the copy, whatever the other folder's is like: its work is told apart by its history, not by
+     * its files' names.
+     *
+     * @param git    the git command, if one was found
+     * @param store  the copy's folder
+     * @param source the folder it was copied from
+     * @return what is saved nowhere else, the other folder included
+     */
+    public static Report since(Optional<RepositorySync.Git> git, Path store, Path source) {
+        return of(git, store, changeSet -> !Files.isRegularFile(source.resolve(changeSet.toString())));
+    }
+
+    /** Reads a store's repositories, and those of its change sets in no repository that are counted. */
+    private static Report of(Optional<RepositorySync.Git> git, Path store, java.util.function.Predicate<Path> counted) {
         List<RepositorySync.Repository> repositories;
         try {
             repositories = RepositorySync.find(store);
@@ -117,7 +139,7 @@ public final class UnsavedWork {
             return new Report(List.of("Its folders could not be read: " + e.getMessage() + "."), 0, false);
         }
         List<String> findings = new ArrayList<>();
-        List<Path> outside = changeSetsOutside(store, repositories);
+        List<Path> outside = changeSetsOutside(store, repositories).stream().filter(counted).toList();
         int local = (int) outside.stream().filter(UnsavedWork::isLocal).count();
         int others = outside.size() - local;
         if (others > 0) {

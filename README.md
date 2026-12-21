@@ -167,7 +167,7 @@ application:
 "$HOME/Applications/IKE Dashboard.app/Contents/MacOS/ike-dashboard" komets
 ```
 
-A command that is refused ends with status 1 and its reason in one line. Seven commands do what the window
+A command that is refused ends with status 1 and its reason in one line. Eight commands do what the window
 does, with the window's refusals (`WindowCommands`):
 
 ```bash
@@ -178,6 +178,7 @@ ike-dashboard open  pizza-trial komet=26.1203.1802 assistant=no
 ike-dashboard open  pizza-trial for="the new reading view"
 ike-dashboard open  pizza-trial driver        # Open, with the UI driver
 ike-dashboard trash pizza-trial               # Move to Trash…
+ike-dashboard reset pizza-trial               # Reset…, for a trial copy
 ike-dashboard komet-trash 26.1016.346         # the Komet tab's Move to Trash…
 ike-dashboard komet-install-folder ~/ike-dev/ike-komet-wsr   # Install from a folder…
 ike-dashboard running                         # the Komet tab's Running list
@@ -303,6 +304,18 @@ A trial copy is a copy of a folder that is made to try one thing (`IKE-Network/i
 - A notice counts the trial copies that are older than two weeks, with their size. Its list opens inside
   the notice. The ones chosen there are moved to the Trash with the window's own question, which refuses
   a folder that Komet has open and names work that is saved nowhere else. Nothing moves them all at once.
+- *Reset…*, on a trial copy's row and in its menu, and `reset <folder>`, put a trial copy back as the
+  folder it was copied from (`IKE-Network/ike-issues#1491`). A new copy of that folder is made whole
+  first. Then the trial copy as it is moves to the Trash, where it can be restored, and the new copy
+  takes its name. Its small file says what the old one was for, with the date of the reset and who reset
+  it; `by=assistant` names the assistant. Nothing is deleted, and the folder it was copied from is not
+  changed.
+- *Reset…* is shown only while the folder the small file names is still beside the copy. A folder that
+  was marked as a trial copy later names no folder and cannot be reset. A reset is refused while a Komet
+  has the copy, or the folder it was copied from, open.
+- The question before a reset lists the work in the copy that is saved nowhere else. A change set that
+  the folder it was copied from also has is not counted, because the new copy has it. `reset` refuses
+  such work until `unsaved=trash` is added.
 
 ### Developer options and the UI driver
 

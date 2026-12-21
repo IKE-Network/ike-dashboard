@@ -147,19 +147,34 @@ public final class StoreCopy {
         Path target = store.resolveSibling(name.strip());
         Path partial = store.resolveSibling(name.strip() + PARTIAL_SUFFIX);
         try {
-            if (!(OperatingSystem.current() == OperatingSystem.MAC && clone(store, partial))) {
-                StoreUpgrade.deleteTree(partial);
-                copyTree(store, partial);
-            }
-            TrialCopy.remove(partial);
-            if (trial.isPresent()) {
-                TrialCopy.write(partial, trial.get());
-            }
+            fill(store, partial, trial);
             Files.move(partial, target, StandardCopyOption.ATOMIC_MOVE);
             return target;
         } catch (IOException e) {
             StoreUpgrade.deleteTree(partial);
             throw e;
+        }
+    }
+
+    /**
+     * Makes a whole copy of a store in a folder that is not there yet, under a name the dashboard does not
+     * list ({@value #PARTIAL_SUFFIX}), for the caller to give its name by one rename: {@link #copy}, and a
+     * reset of a trial copy ({@link StoreReset}). The copy has the small file of a trial copy only when it
+     * is given one.
+     *
+     * @param store   the store
+     * @param partial the folder to make
+     * @param trial   what the copy's small file says, when the copy is a trial copy
+     * @throws IOException if the copy fails; what was made of it is left for the caller to remove
+     */
+    static void fill(Path store, Path partial, Optional<TrialCopy.Note> trial) throws IOException {
+        if (!(OperatingSystem.current() == OperatingSystem.MAC && clone(store, partial))) {
+            StoreUpgrade.deleteTree(partial);
+            copyTree(store, partial);
+        }
+        TrialCopy.remove(partial);
+        if (trial.isPresent()) {
+            TrialCopy.write(partial, trial.get());
         }
     }
 

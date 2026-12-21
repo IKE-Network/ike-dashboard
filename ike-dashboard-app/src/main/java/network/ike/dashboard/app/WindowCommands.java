@@ -34,7 +34,8 @@ import java.util.stream.Collectors;
 /**
  * The window's actions on the command line (KEC, 2026-12-03, decision 25 of the {@code dev-ike-dashboard}
  * topic; IKE-Network/ike-issues#1422): a folder of a knowledge base copied, opened in a Komet, or moved to
- * the Trash; an installed Komet moved to the Trash; a Komet that was built on this computer installed
+ * the Trash; a trial copy reset from the folder it was copied from (KEC, 2026-12-20); an installed Komet
+ * moved to the Trash; a Komet that was built on this computer installed
  * from its folder; the Komets that are running listed (addition 3 of that decision;
  * IKE-Network/ike-issues#1425); and one of them asked to quit (IKE-Network/ike-issues#1427). Each command
  * runs what the window runs, with the window's refusals.
@@ -54,6 +55,10 @@ import java.util.stream.Collectors;
  *                                         driver starts Komet with its UI driver on a port the system gives,
  *                                         and the reply gives the port and says whether a driver answers on it
  * trash &lt;folder&gt; … [unsaved=trash]        move folders of ~/Solor to the Trash
+ * reset &lt;folder&gt; [unsaved=trash] [by=person|assistant]
+ *                                         reset a trial copy: the folder as it is moves to the Trash, and a
+ *                                         new copy of the folder it was copied from takes its name; by= says
+ *                                         who resets it, the person unless it says the assistant
  * komet-trash &lt;version&gt; … [unopenable=accept]  move installed Komets to the Trash
  * komet-install-folder &lt;folder&gt; [version=&lt;version&gt;]
  *                                         install a Komet that was built on this computer, from its folder or
@@ -93,6 +98,8 @@ final class WindowCommands {
         OPEN("open", "open <folder> [komet=<version>] [assistant=yes|no] [memory=full|less] [for=<a few words>] [driver]"),
         /** Moves folders of knowledge bases to the Trash. */
         TRASH("trash", "trash <folder> … [unsaved=trash]"),
+        /** Resets a trial copy from the folder it was copied from. */
+        RESET("reset", "reset <folder> [unsaved=trash] [by=person|assistant]"),
         /** Moves installed Komets to the Trash. */
         KOMET_TRASH("komet-trash", "komet-trash <version> … [unopenable=accept]"),
         /** Installs a Komet that was built on this computer. */
@@ -319,6 +326,7 @@ final class WindowCommands {
             case COPY -> copy(words, said, context);
             case OPEN -> open(words, said, context);
             case TRASH -> trash(words, said, context);
+            case RESET -> reset(words, said, context);
             case KOMET_TRASH -> kometTrash(words, said, context);
             case KOMET_INSTALL_FOLDER -> kometInstallFolder(words, said, context);
             case RUNNING -> running(words, out, context);
@@ -581,6 +589,40 @@ final class WindowCommands {
         out.printf("Moved %s to the %s. You can restore %s from there if you need to.%n",
                 stores.stream().map(store -> store.name()).collect(Collectors.joining(", ")),
                 Finder.trashName(), stores.size() == 1 ? "it" : "them");
+    }
+
+    /**
+     * Resets a trial copy, as Reset… does: a new copy of the folder it was copied from takes its place, and
+     * the folder as it was moves to the Trash ({@link StoreReset}).
+     */
+    private static void reset(List<String> words, PrintStream out, Context context) throws IOException, InterruptedException {
+        Given given = Given.of(words, "unsaved", "by");
+        if (given.plain().size() != 1) {
+            throw new IllegalArgumentException(Command.RESET.usage());
+        }
+        given.value("unsaved").filter(word -> !word.equalsIgnoreCase("trash")).ifPresent(word -> {
+            throw new IllegalArgumentException("unsaved=" + word + " is not understood. Write unsaved=trash.");
+        });
+        boolean assistant = given.value("by").map(WindowCommands::byAssistant).orElse(false);
+        KnowledgeBase copy = folder(context, given.plain().getFirst());
+        Optional<TrialCopy.Note> note = TrialCopy.read(copy.path());
+        List<String> refusals = StoreReset.refusals(copy, note, context.machine().apply(context.komets()).running());
+        if (!refusals.isEmpty()) {
+            throw new IllegalStateException(Names.plain(String.join(" ", refusals)));
+        }
+        Path from = StoreReset.source(copy.path(), note.get()).orElseThrow();
+        String source = from.getFileName().toString();
+        // What the copy has that the folder it was copied from has too is not at stake: the new copy has it.
+        UnsavedWork.Report since = UnsavedWork.since(context.git(), copy.path(), from);
+        if (!since.saved() && given.value("unsaved").isEmpty()) {
+            throw new IllegalStateException(Names.plain(StoreReset.text(copy.name(), source, since)) + "\n"
+                    + "Nothing was changed. Added to the command, unsaved=trash resets the folder all the same.");
+        }
+        Path fresh = StoreReset.reset(copy.path(), note.get(), java.time.Instant.now(),
+                TrialCopy.maker(context.authors(), assistant, System.getProperty("user.name")), context.trash());
+        out.printf("Reset %s: a new copy of %s has its name, and the folder as it was is in the %s, where you can"
+                + " restore it if you need to: %s%n", copy.name(), source, Finder.trashName(), fresh);
+        TrialCopy.read(fresh).ifPresent(made -> out.println(made.text(ZoneId.systemDefault())));
     }
 
     /** Moves installed Komets to the Trash, as the Komet tab's Move to Trash… does. */

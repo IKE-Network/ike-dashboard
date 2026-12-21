@@ -212,6 +212,89 @@ class DashboardViewTrialCopiesTest {
         assertThat(seen.get("mark with an answer")).isEqualTo("disabled=false");
     }
 
+    @Test
+    void aTrialCopyWithTheFolderItWasCopiedFromBesideItCanBeReset(@TempDir Path solor) throws Exception {
+        KnowledgeBase main = folder(solor, "pizza-kb", 52_000_000);
+        KnowledgeBase demo = folder(solor, "pizza-demo", 61_000_000);
+        KnowledgeBase orphan = folder(solor, "pizza-orphan", 52_000_000);
+        KnowledgeBase marked = folder(solor, "pizza-teaching", 52_000_000);
+        Instant now = Instant.now();
+        List<TrialCopy.Found> copies = List.of(
+                new TrialCopy.Found(demo, TrialCopy.made("the talk of 2026-12-22", now, "Test Person", "pizza-kb")),
+                new TrialCopy.Found(orphan, TrialCopy.made("a trial", now, "Test Person", "pizza-gone")),
+                new TrialCopy.Found(marked, TrialCopy.marked("the course of spring 2026", now, "Test Person")));
+        String unsaved = "1 change set is in no git repository, so it is only in this folder.";
+        Map<String, Object> seen = onFx(() -> {
+            Map<String, Object> steps = new LinkedHashMap<>();
+            DashboardView view = new DashboardView();
+            view.setKomets(List.of(new KometInstallation("Komet Desktop 26.1125.228", "26.1125.228",
+                    Path.of("Applications", "Komet.app"), Path.of("Applications", "Komet.app", "Contents", "MacOS", "Komet"))));
+            view.setTrialCopies(copies);
+            view.setFamilies(List.of(new KnowledgeBaseFamily("pizza-kb", List.of(main, demo, orphan, marked))));
+            Scene scene = new Scene(view, 1080, 760);
+            draw(view);
+            view.select("pizza-kb");
+            draw(view);
+            @SuppressWarnings("unchecked")
+            TableView<KnowledgeBase> table = (TableView<KnowledgeBase>) view.lookup(".table-view");
+            steps.put("the trial copy's menu", menu(table, demo));
+            steps.put("the menu of the folder it was copied from", menu(table, main));
+            steps.put("the menu of a trial copy whose folder is gone", menu(table, orphan));
+            steps.put("the menu of a folder marked later", menu(table, marked));
+            table.getSelectionModel().select(demo);
+            draw(view);
+            steps.put("the trial copy's buttons", view.lookupAll(".button").stream().map(Button.class::cast)
+                    .filter(Button::isVisible).map(Button::getText).toList());
+            steps.put("drawn", scene.snapshot(null));
+            table.getSelectionModel().select(main);
+            draw(view);
+            steps.put("the buttons of the folder it was copied from", buttons(view, DashboardView.RESET).stream()
+                    .filter(Button::isVisible).toList());
+
+            javafx.scene.control.Alert asks = DashboardView.resetAlert(demo, "pizza-kb", new UnsavedWork.Report(List.of(), 0, true));
+            steps.put("asks", asks.getHeaderText());
+            steps.put("says", asks.getContentText());
+            steps.put("answers", asks.getButtonTypes().stream().map(javafx.scene.control.ButtonType::getText).toList());
+            steps.put("kind", asks.getAlertType());
+            javafx.scene.control.Alert warns = DashboardView.resetAlert(demo, "pizza-kb", new UnsavedWork.Report(List.of(unsaved), 0, true));
+            steps.put("kind with work saved nowhere else", warns.getAlertType());
+            steps.put("says of that work", warns.getContentText());
+            return steps;
+        });
+
+        write((WritableImage) seen.get("drawn"), Path.of("target", "dashboard-trial-copy-reset.png"));
+        assertThat(seen.get("the trial copy's menu")).asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.list(String.class))
+                .as("Reset… stands before Move to Trash…").containsSubsequence(DashboardView.RESET, "Move to " + Finder.trashName() + "…");
+        assertThat(seen.get("the menu of the folder it was copied from")).asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.list(String.class))
+                .doesNotContain(DashboardView.RESET);
+        assertThat(seen.get("the menu of a trial copy whose folder is gone")).asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.list(String.class))
+                .as("there is nothing to reset it from").doesNotContain(DashboardView.RESET);
+        assertThat(seen.get("the menu of a folder marked later")).asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.list(String.class))
+                .as("its file names no folder").doesNotContain(DashboardView.RESET);
+        assertThat(seen.get("the trial copy's buttons")).asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.list(String.class))
+                .as("a button that is always there, beside the folder's other actions")
+                .containsSubsequence("Copy to a new folder…", DashboardView.RESET, "Move to " + Finder.trashName() + "…");
+        assertThat(seen.get("the buttons of the folder it was copied from")).isEqualTo(List.of());
+        assertThat(seen.get("asks")).isEqualTo("Reset " + Names.of("pizza-demo") + " from " + Names.of("pizza-kb") + "?");
+        assertThat(seen.get("says")).isEqualTo(Names.of("pizza-demo") + " as it is now moves to the " + Finder.trashName()
+                + ", and a new copy of " + Names.of("pizza-kb") + " takes its name, with the change sets, preferences and"
+                + " repositories of " + Names.of("pizza-kb") + ".\n\nEverything done in " + Names.of("pizza-demo")
+                + " since it was copied goes to the " + Finder.trashName() + " with it.\n\nYou can restore the folder from the "
+                + Finder.trashName() + " if you need it. The disk space is freed when you empty the " + Finder.trashName() + ".");
+        assertThat(seen.get("answers")).isEqualTo(List.of("Cancel", "Reset"));
+        assertThat(seen.get("kind")).isEqualTo(javafx.scene.control.Alert.AlertType.CONFIRMATION);
+        assertThat(seen.get("kind with work saved nowhere else")).isEqualTo(javafx.scene.control.Alert.AlertType.WARNING);
+        assertThat((String) seen.get("says of that work")).contains("That includes work that is saved nowhere else:\n• " + unsaved);
+    }
+
+    /** A folder of the Pizza knowledge base that is on disk, as a reset needs the folder a copy came from to be. */
+    private static KnowledgeBase folder(Path solor, String name, long bytes) throws java.io.IOException {
+        KnowledgeBaseDescriptor descriptor = new KnowledgeBaseDescriptor(1, PIZZA, Optional.empty(), "Pizza", "rocks", 3,
+                Instant.parse("2026-10-23T23:23:18Z"), "public", "META-INF/ike/icon.png");
+        return new KnowledgeBase(name, Files.createDirectories(solor.resolve(name)), StoreKind.ROCKS, bytes, Optional.of(PIZZA),
+                Map.of(KnowledgeBase.ENTITY_FORMAT, "3"), Instant.parse("2026-10-23T23:23:18Z"), DescriptorCheck.met(descriptor));
+    }
+
     /** The trial copies of the tests, the oldest first: one marked 40 days ago, one made 20 days ago, one made yesterday. */
     private static List<TrialCopy.Found> copies(Instant now) {
         return List.of(

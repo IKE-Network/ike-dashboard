@@ -96,6 +96,28 @@ class UnsavedWorkTest {
     }
 
     @Test
+    void aCopysWorkIsWhatTheFolderItWasCopiedFromDoesNotHave(@TempDir Path temp) throws IOException {
+        Path source = temp.resolve("pizza-kb");
+        write(source.resolve("changeSets/first.zip"));
+        write(source.resolve("localChangeSets/conversation.zip"));
+        Path copy = temp.resolve("pizza-demo");
+        write(copy.resolve("changeSets/first.zip"));
+        write(copy.resolve("localChangeSets/conversation.zip"));
+
+        assertThat(UnsavedWork.of(Optional.of(git), copy).saved()).as("by itself the copy has work saved nowhere else").isFalse();
+        assertThat(UnsavedWork.since(Optional.of(git), copy, source).saved())
+                .as("the folder it was copied from has every one of its change sets, so a reset loses none").isTrue();
+
+        write(copy.resolve("changeSets/second.zip"));
+        write(copy.resolve("localChangeSets/answers.zip"));
+        write(copy.resolve("localChangeSets/more.zip"));
+        assertThat(UnsavedWork.since(Optional.of(git), copy, source).findings()).as("only what was written since").containsExactly(
+                "1 change set is in no git repository, so it is only in this folder.",
+                "2 change sets of local data are only in this folder. Local data, such as a conversation with the"
+                        + " assistant, does not sync with the knowledge base.");
+    }
+
+    @Test
     void theSharedRepositorysUnsavedWorkIsNamed(@TempDir Path temp) throws IOException {
         Path remote = temp.resolve("remote.git");
         Path seed = temp.resolve("seed");

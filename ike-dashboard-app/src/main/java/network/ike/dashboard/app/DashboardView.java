@@ -227,6 +227,7 @@ public final class DashboardView extends BorderPane {
     private Consumer<NoticeAction.Reinstall> onReinstall = action -> { };
     private java.util.function.BiConsumer<KnowledgeBase, CopyRequest> onCopy = (store, request) -> { };
     private java.util.function.BiConsumer<KnowledgeBase, String> onMarkTrialCopy = (store, purpose) -> { };
+    private Consumer<KnowledgeBase> onReset = copy -> { };
     private List<TrialCopy.Found> trialCopies = List.of();
     private Consumer<Boolean> onDeveloperOptions = on -> { };
     private final javafx.scene.control.CheckBox developer = new javafx.scene.control.CheckBox("Developer options");
@@ -272,6 +273,9 @@ public final class DashboardView extends BorderPane {
     private OpenAsChoices openAsChoices = OpenAsChoices.NONE;
     private java.util.function.Function<KnowledgeBase, UnsavedWork.Report> unsavedWork =
             copy -> new UnsavedWork.Report(List.of(), 0, true);
+    /** What a trial copy has that is saved nowhere else, the folder it was copied from included. */
+    private java.util.function.BiFunction<KnowledgeBase, Path, UnsavedWork.Report> workSinceCopied =
+            (copy, source) -> new UnsavedWork.Report(List.of(), 0, true);
     private final VBox noticesBox = new VBox(10);
     private final ScrollPane noticesView = new ScrollPane(noticesBox);
     private SplitPane knowledgeBasesView;
@@ -1080,6 +1084,15 @@ public final class DashboardView extends BorderPane {
     }
 
     /**
+     * What Reset… does to a trial copy, once the person has confirmed it (KEC, 2026-12-20).
+     *
+     * @param action given the trial copy
+     */
+    void setOnReset(Consumer<KnowledgeBase> action) {
+        onReset = action;
+    }
+
+    /**
      * Shows which folders are trial copies: in the table of a knowledge base's folders, in a folder's own
      * panel, and in the notice that counts the old ones.
      *
@@ -1098,6 +1111,14 @@ public final class DashboardView extends BorderPane {
         Path path = copy.path().toAbsolutePath().normalize();
         return trialCopies.stream().filter(found -> found.folder().path().toAbsolutePath().normalize().equals(path))
                 .map(TrialCopy.Found::note).findFirst();
+    }
+
+    /**
+     * The folder a trial copy would be reset from: the one its small file says it was copied from, while that
+     * folder is still beside it ({@link StoreReset#source}). Reset… is offered only for a folder that has one.
+     */
+    private Optional<Path> resetSource(KnowledgeBase copy) {
+        return trialOf(copy).flatMap(note -> StoreReset.source(copy.path(), note));
     }
 
     /**
@@ -1522,6 +1543,16 @@ public final class DashboardView extends BorderPane {
      */
     public void setOnTrashKomets(Consumer<List<KometInstallation>> action) {
         onTrashKomets = action;
+    }
+
+    /**
+     * How Reset… reads what a trial copy contains that is saved nowhere else and is not in the folder it was
+     * copied from either ({@link UnsavedWork#since}).
+     *
+     * @param reader given the trial copy and the folder it was copied from, what is unsaved in the copy alone
+     */
+    void setWorkSinceCopied(java.util.function.BiFunction<KnowledgeBase, Path, UnsavedWork.Report> reader) {
+        workSinceCopied = reader;
     }
 
     /**
@@ -4070,6 +4101,14 @@ public final class DashboardView extends BorderPane {
             reinstall.setOnAction(event -> confirmReinstall(new NoticeAction.Reinstall(copy, coordinate, copy.kind().classifier())));
             row.getChildren().add(reinstall);
         });
+        resetSource(copy).ifPresent(source -> {
+            // A trial copy is put back where its trial, or its demonstration, starts (KEC, 2026-12-20).
+            Button reset = new Button(RESET);
+            reset.setId("trial-copy-reset");
+            reset.setDisable(busy);
+            reset.setOnAction(event -> confirmReset(copy, source));
+            row.getChildren().add(reset);
+        });
         Button trash = new Button("Move to " + Finder.trashName() + "…");
         trash.setDisable(busy);
         trash.setOnAction(event -> confirmTrash(List.of(copy)));
@@ -4141,11 +4180,74 @@ public final class DashboardView extends BorderPane {
                 items.add(mark);
             }
         }
+        resetSource(copy).ifPresent(source -> {
+            MenuItem reset = new MenuItem(RESET);
+            reset.setDisable(transferring(upgradeKey(copy.path())));
+            reset.setOnAction(event -> confirmReset(copy, source));
+            items.add(reset);
+        });
         MenuItem trash = new MenuItem("Move to " + Finder.trashName() + "…");
         trash.setDisable(transferring(upgradeKey(copy.path())));
         trash.setOnAction(event -> confirmTrash(List.of(copy)));
         items.add(trash);
         return items;
+    }
+
+    /** The name of the action that resets a trial copy, on its button and in its menu. */
+    static final String RESET = "Reset…";
+
+    /**
+     * Asks before a trial copy is reset: what goes to the Trash, what takes its place, and what in the folder
+     * is saved nowhere else, the folder it was copied from included.
+     */
+    private void confirmReset(KnowledgeBase copy, Path source) {
+        if (refusedWhileOpen("Reset " + copy.name(), List.of(copy))) {
+            return;
+        }
+        UnsavedWork.Report report = workSinceCopied.apply(copy, source);
+        boolean unsaved = !report.findings().isEmpty();
+        Alert alert = resetAlert(copy, source.getFileName().toString(), report);
+        ButtonType reset = alert.getButtonTypes().stream()
+                .filter(type -> type.getButtonData() == ButtonBar.ButtonData.OK_DONE).findFirst().orElseThrow();
+        if (unsaved) {
+            // With work at stake, Return cancels.
+            ((Button) alert.getDialogPane().lookupButton(reset)).setDefaultButton(false);
+            ((Button) alert.getDialogPane().lookupButton(ButtonType.CANCEL)).setDefaultButton(true);
+        }
+        if (getScene() != null) {
+            alert.initOwner(getScene().getWindow());
+        }
+        SelectableText.in(alert);
+        alert.showAndWait().filter(reset::equals).ifPresent(ok -> onReset.accept(copy));
+    }
+
+    /**
+     * The dialog Reset… asks with.
+     *
+     * @param copy   the trial copy
+     * @param source the name of the folder it was copied from
+     * @param report what in the trial copy is saved nowhere else, the folder it was copied from included
+     * @return the dialog, with Cancel and Reset
+     */
+    static Alert resetAlert(KnowledgeBase copy, String source, UnsavedWork.Report report) {
+        Alert alert = new Alert(report.findings().isEmpty() ? Alert.AlertType.CONFIRMATION : Alert.AlertType.WARNING);
+        alert.setTitle("Reset");
+        alert.setHeaderText("Reset " + Names.of(copy.name()) + " from " + Names.of(source) + "?");
+        alert.setContentText(resetText(copy, source, report));
+        alert.getButtonTypes().setAll(ButtonType.CANCEL, new ButtonType("Reset", ButtonBar.ButtonData.OK_DONE));
+        return alert;
+    }
+
+    /**
+     * What Reset… says before it is confirmed ({@link StoreReset#text}).
+     *
+     * @param copy   the trial copy
+     * @param source the name of the folder it was copied from
+     * @param report what in the trial copy is saved nowhere else, the folder it was copied from included
+     * @return the text
+     */
+    static String resetText(KnowledgeBase copy, String source, UnsavedWork.Report report) {
+        return StoreReset.text(copy.name(), source, report);
     }
 
     private void confirmTrash(List<KnowledgeBase> copies) {

@@ -611,6 +611,104 @@ class WindowCommandsTest {
     }
 
     @Test
+    void resetPutsANewCopyOfItsSourceInATrialCopysPlaceAndMovesTheOldToTheTrash() throws Exception {
+        Path source = store("pizza-kb");
+        write(source.resolve("preferences/journals/first.xml"), "as the demonstration starts");
+        // A change set the copy is made with is in both folders, so a reset does not put it at stake.
+        write(source.resolve("changeSets/src/main/resources/first.zip"), "written before the copy");
+        WindowCommands.Context context = context(IDLE);
+        WindowCommands.run("copy", List.of("pizza-kb", "pizza-demo", "for=a demonstration", "by=assistant"), out, context);
+        Path demo = solor().resolve("pizza-demo");
+        write(demo.resolve("preferences/journals/first.xml"), "as the demonstration ended");
+        write(demo.resolve("rocks/answers"), "what was answered");
+        said();
+
+        assertThat(WindowCommands.run("reset", List.of("pizza-demo"), out, context)).isTrue();
+
+        assertThat(demo.resolve("preferences/journals/first.xml")).as("the folder is a new copy of the one it was copied from")
+                .hasContent("as the demonstration starts");
+        assertThat(demo.resolve("rocks/answers")).doesNotExist();
+        assertThat(demo.resolve("changeSets/src/main/resources/first.zip")).hasContent("written before the copy");
+        assertThat(trashed).as("the folder as it was is in the Trash, where it can be restored").containsExactly(demo);
+        assertThat(dir.resolve("trash/pizza-demo/rocks/answers")).hasContent("what was answered");
+        assertThat(source.resolve("preferences/journals/first.xml")).as("the folder it is copied from is as it was")
+                .hasContent("as the demonstration starts");
+        assertThat(solor().resolve("pizza-demo" + StoreCopy.PARTIAL_SUFFIX)).doesNotExist();
+        TrialCopy.Note note = TrialCopy.read(demo).orElseThrow();
+        assertThat(note.purpose()).as("it is for what it was for").isEqualTo("a demonstration");
+        assertThat(note.source()).contains("pizza-kb");
+        assertThat(note.dated()).isEqualTo(TrialCopy.Dated.MADE);
+        assertThat(note.maker()).as("the person resets it, unless by= says the assistant").isEqualTo("Test Person");
+        assertThat(said().lines().toList()).containsExactly(
+                "Reset pizza-demo: a new copy of pizza-kb has its name, and the folder as it was is in the " + Finder.trashName()
+                        + ", where you can restore it if you need to: " + demo,
+                note.text(java.time.ZoneId.systemDefault()));
+
+        WindowCommands.run("copy", List.of("pizza-kb", "pizza-second", "for=a second one"), out, context);
+        WindowCommands.run("reset", List.of("pizza-second", "by=assistant"), out, context);
+        assertThat(TrialCopy.read(solor().resolve("pizza-second")).orElseThrow().maker()).isEqualTo("Test Assistant");
+        assertThat(TrialCopy.read(source)).as("the folder it is copied from is no trial copy").isEmpty();
+    }
+
+    @Test
+    void resetRefusesAFolderWithNothingToBeResetFromOrOpenInKometOrWithUnsavedWork() throws Exception {
+        Path source = store("pizza-kb");
+        WindowCommands.Context context = context(IDLE);
+        WindowCommands.run("copy", List.of("pizza-kb", "pizza-demo", "for=a demonstration"), out, context);
+        Path demo = solor().resolve("pizza-demo");
+        write(demo.resolve("rocks/answers"), "what was answered");
+
+        assertThatThrownBy(() -> WindowCommands.run("reset", List.of("pizza-kb"), out, context))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith("pizza-kb is not a trial copy, so nothing says which folder it would be reset from.");
+        Path marked = store("pizza-marked");
+        TrialCopy.write(marked, TrialCopy.marked("the course", java.time.Instant.now(), "Test Person"));
+        assertThatThrownBy(() -> WindowCommands.run("reset", List.of("pizza-marked"), out, context))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("pizza-marked was marked as a trial copy after it was made, so nothing says which folder it was"
+                        + " copied from. It cannot be reset.");
+        Path orphan = store("pizza-orphan");
+        TrialCopy.write(orphan, TrialCopy.made("a trial", java.time.Instant.now(), "Test Person", "pizza-gone"));
+        assertThatThrownBy(() -> WindowCommands.run("reset", List.of("pizza-orphan"), out, context))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("pizza-orphan was copied from pizza-gone, which is no longer in " + solor().toAbsolutePath().normalize()
+                        + ". It cannot be reset.");
+
+        try (Held held = Held.on(demo)) {
+            assertThatThrownBy(() -> WindowCommands.run("reset", List.of("pizza-demo"), out, context))
+                    .isInstanceOf(IllegalStateException.class).hasMessage("pizza-demo is open in Komet. Quit Komet, then try again.");
+        }
+        try (Held held = Held.on(source)) {
+            assertThatThrownBy(() -> WindowCommands.run("reset", List.of("pizza-demo"), out, context))
+                    .as("the folder it is copied from would be copied half-way")
+                    .isInstanceOf(IllegalStateException.class).hasMessage("pizza-kb is open in Komet. Quit Komet, then try again.");
+        }
+
+        write(demo.resolve("changeSets/src/main/resources/mine.zip"), "mine");
+        assertThatThrownBy(() -> WindowCommands.run("reset", List.of("pizza-demo"), out, context))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith("pizza-demo as it is now moves to the " + Finder.trashName() + ", and a new copy of pizza-kb"
+                        + " takes its name")
+                .hasMessageContaining("Everything done in pizza-demo since it was copied goes to the " + Finder.trashName()
+                        + " with it. That includes work that is saved nowhere else:")
+                .hasMessageContaining("• 1 change set is in no git repository, so it is only in this folder.")
+                .hasMessageEndingWith("Nothing was changed. Added to the command, unsaved=trash resets the folder all the same.");
+        assertThat(trashed).as("a refusal changes nothing").isEmpty();
+        assertThat(demo.resolve("rocks/answers")).hasContent("what was answered");
+        assertThat(solor().resolve("pizza-demo" + StoreCopy.PARTIAL_SUFFIX)).doesNotExist();
+
+        WindowCommands.run("reset", List.of("pizza-demo", "unsaved=trash"), out, context);
+        assertThat(trashed).containsExactly(demo);
+        assertThat(demo.resolve("rocks/answers")).doesNotExist();
+        assertThat(demo.resolve("changeSets")).doesNotExist();
+
+        assertThatThrownBy(() -> WindowCommands.run("reset", List.of(), out, context))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("reset <folder> [unsaved=trash] [by=person|assistant]");
+        assertThatThrownBy(() -> WindowCommands.run("reset", List.of("pizza-demo", "unsaved=yes"), out, context))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("unsaved=yes is not understood. Write unsaved=trash.");
+    }
+
+    @Test
     void kometTrashMovesAKometAndRefusesToLeaveAKnowledgeBaseThatNoKometOpens() throws Exception {
         Path store = store("pizza-kb");
         write(store.resolve("META-INF/MANIFEST.MF"), "Manifest-Version: 1.0\nIke-Entity-Format: 3\n");
@@ -665,7 +763,7 @@ class WindowCommandsTest {
         assertThat(given.value("komet")).contains("26.1");
         assertThat(given.value("memory")).contains("less");
         assertThat(given.value("assistant")).isEmpty();
-        assertThat(WindowCommands.WORDS).isEqualTo("copy, open, trash, komet-trash, komet-install-folder, running, quit");
+        assertThat(WindowCommands.WORDS).isEqualTo("copy, open, trash, reset, komet-trash, komet-install-folder, running, quit");
     }
 
     private Path solor() {

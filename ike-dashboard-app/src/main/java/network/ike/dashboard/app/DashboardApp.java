@@ -321,6 +321,7 @@ public final class DashboardApp extends Application {
         view.setOnTrash(this::trash);
         view.setOnTrashKomets(this::trashKomets);
         view.setUnsavedWork(copy -> UnsavedWork.of(git, copy.path()));
+        view.setWorkSinceCopied((copy, source) -> UnsavedWork.since(git, copy.path(), source));
         view.setOnOpenLink(uri -> getHostServices().showDocument(uri.toString()));
         view.setKometPins(KometPins.current());
         view.setOpenAsChoices(openAsChoices);
@@ -348,6 +349,7 @@ public final class DashboardApp extends Application {
         view.setOnReinstall(this::reinstall);
         view.setOnCopy(this::copyStore);
         view.setOnMarkTrialCopy(this::markTrialCopy);
+        view.setOnReset(this::resetStore);
         view.setOnQuitKomet(this::quitKomet);
         view.setOnUpdateDashboard(this::updateDashboard);
         view.setOnMoveDashboard(this::moveDashboard);
@@ -1208,6 +1210,50 @@ public final class DashboardApp extends Application {
                 });
             } finally {
                 release(List.of(store.path(), target));
+            }
+        });
+    }
+
+    /**
+     * Resets a trial copy (KEC, 2026-12-20): a new copy of the folder it was copied from takes its place, and
+     * the folder as it was moves to the Trash ({@link StoreReset}). The window is used by the person, so the
+     * new copy's small file names them.
+     */
+    private void resetStore(KnowledgeBase copy) {
+        Optional<TrialCopy.Note> note = TrialCopy.read(copy.path());
+        List<String> refusals;
+        try {
+            refusals = StoreReset.refusals(copy, note, HeapSizing.Machine.current(komets).running());
+        } catch (IOException e) {
+            view.setMessage("Could not read " + Names.of(copy.name()) + ": " + e.getMessage());
+            return;
+        }
+        if (!refusals.isEmpty()) {
+            view.showRefusals("Reset " + copy.name(), refusals);
+            return;
+        }
+        Path source = StoreReset.source(copy.path(), note.orElseThrow()).orElseThrow();
+        if (!claim("reset", List.of(copy.path(), source))) {
+            return;
+        }
+        String maker = TrialCopy.maker(Authors.current(), false, System.getProperty("user.name"));
+        view.setMessage("Resetting " + Names.of(copy.name()) + " from " + Names.of(source.getFileName()) + " …");
+        files.submit(() -> {
+            try {
+                StoreReset.reset(copy.path(), note.get(), Instant.now(), maker, Finder::trash);
+                Platform.runLater(() -> {
+                    selectAfterRefresh = KnowledgeBaseFamily.familyName(copy);
+                    refresh();
+                    view.setMessage("Reset " + Names.of(copy.name()) + ": it is a new copy of " + Names.of(source.getFileName())
+                            + ". The folder as it was is in the " + Finder.trashName() + ".");
+                });
+            } catch (Exception e) {
+                Platform.runLater(() -> {
+                    view.setMessage("Could not reset " + Names.of(copy.name()) + ": " + e.getMessage());
+                    refresh();
+                });
+            } finally {
+                release(List.of(copy.path(), source));
             }
         });
     }
